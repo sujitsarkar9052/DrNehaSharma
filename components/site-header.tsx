@@ -22,10 +22,8 @@ export function SiteHeader() {
     <>
       <header className="site-header">
       <Link className="brand" href="/" aria-label="Go to home page">
-        <span className="brand-mark" aria-hidden="true">NS</span>
-        <span className="brand-copy">
-          <strong>Dr. Neha Sharma</strong>
-          <span>AI · Data · Research</span>
+        <span className="brand-wordmark">
+          Dr. Neha <em>Sharma</em>
         </span>
       </Link>
 

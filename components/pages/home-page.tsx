@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 const contributions = [
@@ -51,8 +52,16 @@ export function HomePage() {
         </div>
 
         <div className="hero-bottom">
-          <div className="portrait-placeholder" role="img" aria-label="Portrait image placeholder for Dr. Neha Sharma">
-            <span className="placeholder-label">Portrait placeholder · vertical editorial photograph</span>
+          <div className="portrait-frame">
+            <span className="portrait-tag">Portrait · Research leadership</span>
+            <Image
+              className="portrait-image"
+              src="/Images/Main.png"
+              alt="Dr. Neha Sharma speaking at a conference"
+              fill
+              priority
+              sizes="(max-width: 1000px) calc(100vw - 48px), 34vw"
+            />
           </div>
           <div className="feature-placeholder">
             <div>
