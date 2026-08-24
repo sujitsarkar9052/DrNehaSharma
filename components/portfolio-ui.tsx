@@ -43,20 +43,22 @@ type FeatureRowProps = {
   title: ReactNode;
   children?: ReactNode;
   tags?: readonly string[];
-  placeholder: string;
+  placeholder?: string;
+  media?: ReactNode;
+  className?: string;
   reverse?: boolean;
 };
 
-export function FeatureRow({ eyebrow, title, children, tags, placeholder, reverse }: FeatureRowProps) {
+export function FeatureRow({ eyebrow, title, children, tags, placeholder, media, className, reverse }: FeatureRowProps) {
   return (
-    <section className={`feature-row${reverse ? " reverse" : ""}`}>
+    <section className={`feature-row${className ? ` ${className}` : ""}${reverse ? " reverse" : ""}`}>
       <div className="feature-copy">
         <p className="eyebrow">{eyebrow}</p>
         <h2 className="feature-title">{title}</h2>
         {children}
         {tags && <TagList tags={tags} />}
       </div>
-      <Placeholder label={placeholder} />
+      {media ?? (placeholder && <Placeholder label={placeholder} />)}
     </section>
   );
 }

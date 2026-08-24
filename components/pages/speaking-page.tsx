@@ -1,4 +1,6 @@
+import Image from "next/image";
 import Link from "next/link";
+
 import { FeatureRow, PageHeading } from "@/components/portfolio-ui";
 
 const talks = [
@@ -25,7 +27,17 @@ export function SpeakingPage() {
         reverse
         eyebrow="International engagement"
         title="Knowledge travels further when it is shared generously."
-        placeholder="Image placeholder · keynote, lecture or international webinar"
+        media={
+          <div className="portrait-frame">
+            <Image
+              className="portrait-image"
+              src="/Photos/20180121_113507.jpg"
+              alt="Dr. Neha Sharma speaking at a keynote, lecture, or international webinar"
+              fill
+              sizes="(max-width: 1000px) calc(100vw - 48px), 42vw"
+            />
+          </div>
+        }
         tags={["Keynotes", "Academic conferences", "Faculty development", "Research workshops", "Student mentoring", "Panel discussions"]}
       >
         <p>Documented international activity includes a webinar on “Journey from Data to Data Product” for the University of Technology and Applied Sciences, Oman; practice-oriented knowledge sharing connected with DHBW Heidenheim, Germany; and conference leadership for BRAINCON 2026 in Singapore.</p>
