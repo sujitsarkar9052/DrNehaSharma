@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { AboutReveal } from "@/components/about-reveal";
-import { acmSpeakerUrl, icdmaiUrl, linkedinUrl, orcidUrl, s4dsUrl, siteUrl } from "@/components/portfolio-data";
+import { acmSpeakerUrl, icdmaiUrl, linkedinUrl, orcidUrl, s4dsUrl } from "@/components/portfolio-data";
 
 const aboutParagraphs = [
   "Dr. Neha Sharma is a distinguished AI and Data Science crusader, passionately driving its application to achieve sustainable goals, address societal, governmental and business challenges, and promote the adoption of open data ecosystems.",
@@ -17,7 +17,6 @@ const aboutLinks = [
   { label: "ACM Speaker Profile", href: acmSpeakerUrl },
   { label: "ORCID", href: orcidUrl },
   { label: "LinkedIn", href: linkedinUrl },
-  { label: "drnehasharma.in", href: siteUrl },
 ] as const;
 
 const contributions = [
@@ -62,7 +61,7 @@ export function HomePage() {
             <em>human impact.</em>
           </h1>
           <p className="hero-intro">
-            Dr. Neha Sharma is an AI and data-science professional, researcher, educator, editor and community builder whose work connects industry, higher education, sustainability and societally useful technology.
+            Dr. Neha Sharma is an AI and data-science professional, researcher, educator, editor and community builder whose work connects industry, higher education, sustainability and societally useful technology. She currently works as a Consultant at Tata Consultancy Services.
           </p>
           <div className="hero-actions">
             <Link className="pill-outline" href="/leadership">Explore her work</Link>

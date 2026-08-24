@@ -18,6 +18,16 @@ const professionalBodies = [
   ["S4DS", "Founder Secretary of the Society for Data Science (not-for-profit professional society, founded 2018)."],
 ] as const;
 
+const institutionAffiliations = [
+  ["Bharat Research in AI and NextGen", "/Logos/bharat-research-ai-nextgen.gif", 150, 46],
+  ["Duale Hochschule Baden-W\u00fcrttemberg Heidenheim \u2013 Baden-Wuerttemberg Cooperative State University, Germany", "/Logos/dhbw-heidenheim.jpg", 96, 96],
+  ["IEEE - Institute of Electrical and Electronics Engineers", "/Logos/ieee.jpg", 134, 75],
+  ["ACM - Association for Computing Machinery", "/Logos/acm.jpg", 96, 96],
+  ["CSI - Computer Society of India", "/Logos/csi.jpg", 75, 75],
+  ["Indian Women Scientists\u2019 Association", "/Logos/indian-women-scientists-association.jpg", 96, 96],
+  ["Scholars Academic and Scientific Society", "/Logos/scholars-academic-scientific-society.jpg", 264, 78],
+] as const;
+
 export function AboutPage() {
   return (
     <div className="page-inner">
@@ -97,6 +107,20 @@ export function AboutPage() {
           ))}
         </dl>
       </FeatureRow>
+
+      <section aria-label="Institution and association affiliations">
+        <p className="eyebrow" style={{ marginBottom: "32px" }}>Institution &amp; association affiliations</p>
+        <div className="affiliation-grid">
+          {institutionAffiliations.map(([name, src, width, height]) => (
+            <article className="affiliation-card" key={name}>
+              <div className="affiliation-logo">
+                <Image src={src} alt={`${name} logo`} width={width} height={height} />
+              </div>
+              <p>{name}</p>
+            </article>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
