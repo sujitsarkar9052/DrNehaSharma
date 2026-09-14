@@ -1,12 +1,19 @@
 import Link from "next/link";
-import { linkedinUrl } from "@/components/portfolio-data";
 
-export function SiteFooter() {
+export function SiteFooter({
+  statementLead,
+  statementEm,
+  linkedinUrl,
+}: {
+  statementLead?: string;
+  statementEm?: string;
+  linkedinUrl?: string;
+}) {
   return (
     <footer className="site-footer">
       <h2 className="footer-statement">
-        The future of artificial intelligence must be intelligent, inclusive and{" "}
-        <em>human-centred.</em>
+        {statementLead ?? "The future of artificial intelligence must be intelligent, inclusive and "}{" "}
+        <em>{statementEm ?? "human-centred."}</em>
       </h2>
       <div className="footer-row">
         <div className="footer-links">
@@ -14,9 +21,11 @@ export function SiteFooter() {
           <Link className="footer-link" href="/research">Research</Link>
           <Link className="footer-link" href="/speaking">Speaking</Link>
           <Link className="footer-link" href="/contact">Contact</Link>
-          <a className="footer-link" href={linkedinUrl} target="_blank" rel="noreferrer">
-            LinkedIn
-          </a>
+          {linkedinUrl && (
+            <a className="footer-link" href={linkedinUrl} target="_blank" rel="noreferrer">
+              LinkedIn
+            </a>
+          )}
         </div>
         <p className="copyright">© 2026 Dr. Neha Sharma</p>
       </div>

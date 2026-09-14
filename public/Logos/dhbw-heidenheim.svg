@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120" viewBox="0 0 300 120" role="img" aria-label="Duale Hochschule Baden-Wuerttemberg Heidenheim logo">
+  <rect width="300" height="120" rx="10" fill="#ffffff"/>
+  <g transform="translate(18,16)">
+    <rect x="0" y="0" width="18" height="18" fill="#E2001A"/>
+    <rect x="22" y="0" width="18" height="18" fill="#E2001A" opacity="0.75"/>
+    <rect x="0" y="22" width="18" height="18" fill="#1A1A1A"/>
+    <rect x="22" y="22" width="18" height="18" fill="#1A1A1A" opacity="0.55"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="70" y="42" font-weight="900" font-size="30" letter-spacing="0.5" fill="#1A1A1A">DHBW<tspan fill="#E2001A">.</tspan></text>
+    <text x="70" y="60" font-weight="700" font-size="12" letter-spacing="0.3" fill="#E2001A">Heidenheim</text>
+    <text x="18" y="84" font-weight="600" font-size="10" fill="#1A1A1A">Duale Hochschule Baden-Württemberg</text>
+    <text x="18" y="98" font-weight="600" font-size="9" letter-spacing="0.4" fill="#555555">COOPERATIVE STATE UNIVERSITY · GERMANY</text>
+  </g>
+</svg>

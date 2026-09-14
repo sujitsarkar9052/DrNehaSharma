@@ -2,9 +2,14 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
 
 type RevealLink = { label: string; href: string };
 type RevealImage = { src: string; alt: string };
+
+/** Database-backed item (edit mode). */
+export type RevealItem = { id: string; body: string; isVisible: boolean };
+export type RevealLinkItem = { id: string; title: string; linkUrl: string; isVisible: boolean };
 
 type AboutRevealProps = {
   eyebrow: string;
@@ -12,9 +17,24 @@ type AboutRevealProps = {
   images?: readonly RevealImage[];
   linksLabel?: string;
   links?: readonly RevealLink[];
+  /** When provided, paragraphs/links render from DB records with edit overlays. */
+  items?: RevealItem[];
+  linkItems?: RevealLinkItem[];
+  editable?: boolean;
+  portfolioId?: string;
 };
 
-export function AboutReveal({ eyebrow, paragraphs, images, linksLabel, links }: AboutRevealProps) {
+export function AboutReveal({
+  eyebrow,
+  paragraphs,
+  images,
+  linksLabel,
+  links,
+  items,
+  linkItems,
+  editable,
+  portfolioId,
+}: AboutRevealProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const [isInView, setIsInView] = useState(false);
 
@@ -42,18 +62,41 @@ export function AboutReveal({ eyebrow, paragraphs, images, linksLabel, links }: 
     return () => observer.disconnect();
   }, []);
 
+  const editMode = editable === true && Boolean(portfolioId);
+  const bodies: RevealItem[] = items ?? paragraphs.map((body, i) => ({ id: `p-${i}`, body, isVisible: true }));
+  const linkList: RevealLinkItem[] =
+    linkItems ?? (links ?? []).map((l, i) => ({ id: `l-${i}`, title: l.label, linkUrl: l.href, isVisible: true }));
+
   return (
-    <section className="about-reveal" ref={sectionRef} aria-label="About Dr. Neha Sharma">
+    <section className={`about-reveal${editMode ? " editable" : ""}`} ref={sectionRef} aria-label="About Dr. Neha Sharma">
       <div className="about-reveal-copy">
         <p className={`eyebrow about-reveal-eyebrow${isInView ? " is-in" : ""}`}>{eyebrow}</p>
-        {paragraphs.map((text, index) => (
-          <div className="about-reveal-group" key={text}>
-            <p
+        {bodies.map((item, index) => (
+          <div className={`about-reveal-group${editMode ? " has-controls" : ""}${!item.isVisible ? " is-hidden-record" : ""}`} key={item.id}>
+            <CanvasText
+              editMode={editMode}
+              as="p"
               className={`reveal-line${isInView ? " is-in" : ""}`}
               style={{ transitionDelay: `${100 + index * 140}ms` }}
-            >
-              {text}
-            </p>
+              value={item.body}
+              multiline
+              label="about paragraph"
+              target={{ kind: "block", id: item.id, section: "home_about_para", field: "body" }}
+            />
+            {editMode && !item.isVisible && <span className="is-hidden-badge">Hidden</span>}
+            {editMode && portfolioId && (
+              <ItemControls
+                portfolioId={portfolioId}
+                kind="block"
+                section="home_about_para"
+                recordId={item.id}
+                isVisible={item.isVisible}
+                isFirst={index === 0}
+                isLast={index === bodies.length - 1}
+                initialValues={{ body: item.body }}
+                modalTitle="About paragraph"
+              />
+            )}
             {index % 2 === 1 && images?.[Math.floor(index / 2)] && (
               <figure
                 className={`about-inline-image${isInView ? " is-in" : ""}`}
@@ -70,19 +113,41 @@ export function AboutReveal({ eyebrow, paragraphs, images, linksLabel, links }: 
           </div>
         ))}
 
-        {links && links.length > 0 && (
+        {editMode && portfolioId && (
+          <AddButton portfolioId={portfolioId} kind="block" section="home_about_para" label="About paragraph" />
+        )}
+
+        {linkList.length > 0 && (
           <div
             className={`reveal-links${isInView ? " is-in" : ""}`}
-            style={{ transitionDelay: `${100 + paragraphs.length * 140}ms` }}
+            style={{ transitionDelay: `${100 + bodies.length * 140}ms` }}
           >
             {linksLabel && <span className="reveal-links-label">{linksLabel}</span>}
             <div className="reveal-links-row">
-              {links.map((link) => (
-                <a key={link.href} className="pill-outline" href={link.href} target="_blank" rel="noreferrer">
-                  {link.label}
-                </a>
+              {linkList.map((link, linkIndex) => (
+                <span className={editMode ? "has-controls" : undefined} key={link.id} style={editMode ? { position: "relative", display: "inline-flex" } : undefined}>
+                  <a className={`pill-outline${!link.isVisible ? " is-hidden-record" : ""}`} href={link.linkUrl} target="_blank" rel="noreferrer">
+                    <CanvasText editMode={editMode} as="span" value={link.title} label="link label" target={{ kind: "block", id: link.id, section: "verified_link", field: "title" }} />
+                  </a>
+                  {editMode && portfolioId && (
+                    <ItemControls
+                      portfolioId={portfolioId}
+                      kind="block"
+                      section="verified_link"
+                      recordId={link.id}
+                      isVisible={link.isVisible}
+                      isFirst={linkIndex === 0}
+                      isLast={linkIndex === linkList.length - 1}
+                      initialValues={{ title: link.title, linkUrl: link.linkUrl }}
+                      modalTitle={`Verified link — ${link.title}`}
+                    />
+                  )}
+                </span>
               ))}
             </div>
+            {editMode && portfolioId && (
+              <AddButton portfolioId={portfolioId} kind="block" section="verified_link" label="Verified link" />
+            )}
           </div>
         )}
       </div>

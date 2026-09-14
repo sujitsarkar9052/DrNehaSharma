@@ -6,12 +6,17 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "cms:seed": "npx tsc lib/portfolio/seed.ts lib/portfolio/types.ts --outDir .seed-tmp --module commonjs --target es2020 --moduleResolution node --esModuleInterop --skipLibCheck && node scripts/seed-yaml.mjs && node -e \"require('fs').rmSync('.seed-tmp',{recursive:true,force:true})\"",
+    "test": "node --test tests/cms.test.mjs"
   },
   "dependencies": {
     "next": "16.3.0",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "resend": "^6.28.0",
+    "sharp": "^0.35.4",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

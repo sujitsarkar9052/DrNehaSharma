@@ -1,55 +1,76 @@
 import Image from "next/image";
+import type { CSSProperties } from "react";
 
 import { FeatureRow, StatementBand } from "@/components/portfolio-ui";
+import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { textToTags } from "@/lib/portfolio/repository";
+import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
-const principles = [
-  ["Purpose", "Technology should address meaningful problems and create measurable institutional or societal value."],
-  ["Participation", "Innovation grows through collaboration among researchers, educators, students, industries and communities."],
-  ["Responsibility", "Artificial intelligence must be transparent, accountable, inclusive and mindful of human consequences."],
-  ["Impact", "Research should travel from ideas and publications to useful implementation and sustainable outcomes."],
-] as const;
+export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData } & PageEditProps) {
+  const { profile, texts, blocks } = data;
+  const editMode = editable === true && Boolean(portfolioId);
+  const principles = blocks.principle ?? [];
+  const memberships = blocks.membership ?? [];
+  const affiliations = blocks.affiliation ?? [];
+  const aboutCopy = blocks.about_copy ?? [];
+  const educationTags = textToTags(texts.tags_education);
 
-const professionalBodies = [
-  ["ACM", "Association for Computing Machinery, Membership No. 9900596 since 2015. ACM Distinguished Speaker."],
-  ["IEEE", "Institute of Electrical and Electronics Engineers, Membership No. 91280666 since 2011. Senior Member."],
-  ["CSI", "Computer Society of India, Membership No. N1045928 since 2009. CSI Life Member: I1504186."],
-  ["IWSA", "Life Member of Indian Women Scientists\u2019 Association since 2 July 2024."],
-  ["FSASS", "Fellow of Scholars Academic and Scientific Society (FSASS since 27 May 2019). Life Membership No. SAS/FSASS-81."],
-  ["S4DS", "Founder Secretary of the Society for Data Science (not-for-profit professional society, founded 2018)."],
-] as const;
-
-const institutionAffiliations = [
-  ["Bharat Research in AI and NextGen", "/Logos/bharat-research-ai-nextgen.gif", 150, 46],
-  ["Duale Hochschule Baden-W\u00fcrttemberg Heidenheim \u2013 Baden-Wuerttemberg Cooperative State University, Germany", "/Logos/dhbw-heidenheim.jpg", 96, 96],
-  ["IEEE - Institute of Electrical and Electronics Engineers", "/Logos/ieee.jpg", 134, 75],
-  ["ACM - Association for Computing Machinery", "/Logos/acm.jpg", 96, 96],
-  ["CSI - Computer Society of India", "/Logos/csi.jpg", 75, 75],
-  ["Indian Women Scientists\u2019 Association", "/Logos/indian-women-scientists-association.jpg", 96, 96],
-  ["Scholars Academic and Scientific Society", "/Logos/scholars-academic-scientific-society.jpg", 264, 78],
-] as const;
-
-export function AboutPage() {
   return (
     <div className="page-inner">
       <section className="about-grid">
         <div>
-          <p className="eyebrow">About Dr. Neha Sharma</p>
+          <p className="eyebrow">About {profile.fullName}</p>
           <h1 className="section-title">A career at the intersection of people, data and institutions.</h1>
         </div>
         <div className="mono-copy">
-          <p>Dr. Neha Sharma is a Pune-based artificial intelligence and data-science professional associated with Tata Consultancy Services as Consultant, and Founder President of BRAIN Foundation.</p>
-          <p>Her professional journey spans more than 25 years across industry, academic leadership, research, student mentoring, data science and AI adoption, starting as a Software Engineer at Tata Refractories Ltd. in 1999.</p>
-          <p>She holds a PhD in Computer Science from the Indian Institute of Technology (Indian School of Mines), Dhanbad, an MCA from College of Engineering & Technology, Bhubaneswar (79%, 1999), and a B.Sc. from Sambalpur University (78.6%, 1996).</p>
+          {aboutCopy.slice(0, 3).map((b) => (
+            <p key={b.id} className={editMode ? "has-controls" : undefined}>
+              <CanvasText editMode={editMode} as="span" value={b.body} multiline label="biography paragraph" target={{ kind: "block", id: b.id, section: "about_copy", field: "body" }} />
+              {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
+              {editMode && (
+                <ItemControls
+                  portfolioId={portfolioId!}
+                  kind="block"
+                  section="about_copy"
+                  recordId={b.id}
+                  isVisible={b.isVisible}
+                  initialValues={{ body: b.body }}
+                  modalTitle="Biography paragraph"
+                />
+              )}
+            </p>
+          ))}
+          {editMode && (
+            <AddButton portfolioId={portfolioId!} kind="block" section="about_copy" label="Biography paragraph" />
+          )}
         </div>
         <div className="mono-copy">
-          <p>She serves as Founder President of BRAIN Foundation, Founder Secretary of the Society for Data Science, Managing Editor of <em>Transactions in AI &amp; NextGen</em>, ACM Distinguished Speaker and Senior IEEE Member.</p>
-          <p>Her work promotes ethical, inclusive, sovereign, frugal and human-centred AI, with attention to education, sustainability, public value and academic\u2013industry collaboration. She is a Visiting Professor at Duale Hochschule Baden-W\u00fcrttemberg Heidenheim, Germany.</p>
+          {aboutCopy.slice(3).map((b) => (
+            <p key={b.id} className={editMode ? "has-controls" : undefined}>
+              <CanvasText editMode={editMode} as="span" value={b.body} multiline label="biography paragraph" target={{ kind: "block", id: b.id, section: "about_copy", field: "body" }} />
+              {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
+              {editMode && (
+                <ItemControls
+                  portfolioId={portfolioId!}
+                  kind="block"
+                  section="about_copy"
+                  recordId={b.id}
+                  isVisible={b.isVisible}
+                  initialValues={{ body: b.body }}
+                  modalTitle="Biography paragraph"
+                />
+              )}
+            </p>
+          ))}
           <div className="signature-line" aria-hidden="true" />
         </div>
       </section>
 
       <StatementBand eyebrow="Personal mission">
-        <h2 className="display-title">Advance artificial intelligence as a force for <em>inclusive and sustainable progress.</em></h2>
+        <h2 className="display-title">
+          <CanvasText editMode={editMode} as="span" value={texts.mission_a} multiline label="mission statement" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mission_a" }} />
+          <CanvasText editMode={editMode} as="em" value={texts.mission_em} label="mission ending" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mission_em" }} />
+        </h2>
       </StatementBand>
 
       <FeatureRow
@@ -66,20 +87,45 @@ export function AboutPage() {
             />
           </div>
         }
-        tags={["PhD \u00b7 Computer Science", "IIT (ISM) Dhanbad", "MCA \u00b7 79%", "B.Sc. \u00b7 78.6%", "Former Director \u00b7 ZIBACAR", "Visiting Professor \u00b7 DHBW Germany", "Student mentoring"]}
+        tags={educationTags}
+        tagsEdit={{
+          editMode,
+          portfolioId,
+          textKey: "tags_education",
+          addLabel: "Add credential",
+        }}
       >
-        <p>Dr. Sharma previously served as Director of Zeal Education Society\u2019s Zeal Institute of Business Administration, Computer Application and Research (ZIBACAR), Pune. Her work has consistently connected technology education with institutional development and real-world needs. She has been a Visiting Professor at Duale Hochschule Baden-W\u00fcrttemberg Heidenheim, Germany since July 2018.</p>
+        <CanvasText editMode={editMode} as="p" value={texts.education_body} multiline label="education copy" target={{ kind: "text", portfolioId: portfolioId!, textKey: "education_body" }} />
       </FeatureRow>
 
       <section className="principles-grid" aria-label="Guiding principles">
-        {principles.map(([title, text], index) => (
-          <article className="principle" key={title}>
+        {principles.map((b, index) => (
+          <article className={`principle${editMode ? " has-controls" : ""}${editMode && !b.isVisible ? " is-hidden-record" : ""}`} key={b.id}>
             <span className="number">{String(index + 1).padStart(2, "0")}</span>
-            <h2>{title}</h2>
-            <p>{text}</p>
+            <h2>
+              <CanvasText editMode={editMode} as="span" value={b.title} label="principle title" target={{ kind: "block", id: b.id, section: "principle", field: "title" }} />
+              {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
+            </h2>
+            <CanvasText editMode={editMode} as="p" value={b.body} multiline label="principle text" target={{ kind: "block", id: b.id, section: "principle", field: "body" }} />
+            {editMode && (
+              <ItemControls
+                portfolioId={portfolioId!}
+                kind="block"
+                section="principle"
+                recordId={b.id}
+                isVisible={b.isVisible}
+                isFirst={index === 0}
+                isLast={index === principles.length - 1}
+                initialValues={{ title: b.title, body: b.body }}
+                modalTitle={`Principle — ${b.title}`}
+              />
+            )}
           </article>
         ))}
       </section>
+      {editMode && (
+        <AddButton portfolioId={portfolioId!} kind="block" section="principle" label="Principle" />
+      )}
 
       <FeatureRow
         reverse
@@ -96,30 +142,78 @@ export function AboutPage() {
             />
           </div>
         }
-        tags={professionalBodies.map(([abbr]) => abbr)}
+        tags={memberships.map((m) => m.title)}
       >
         <dl className="membership-list">
-          {professionalBodies.map(([abbr, detail]) => (
-            <div className="membership-item" key={abbr}>
-              <dt>{abbr}</dt>
-              <dd>{detail}</dd>
+          {memberships.map((b, index) => (
+            <div className={`membership-item${editMode ? " has-controls" : ""}${editMode && !b.isVisible ? " is-hidden-record" : ""}`} key={b.id}>
+              <dt><CanvasText editMode={editMode} as="span" value={b.title} label="abbreviation" target={{ kind: "block", id: b.id, section: "membership", field: "title" }} /></dt>
+              <dd>
+                <CanvasText editMode={editMode} as="span" value={b.body} multiline label="membership detail" target={{ kind: "block", id: b.id, section: "membership", field: "body" }} />
+                {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
+              </dd>
+              {editMode && (
+                <ItemControls
+                  portfolioId={portfolioId!}
+                  kind="block"
+                  section="membership"
+                  recordId={b.id}
+                  isVisible={b.isVisible}
+                  isFirst={index === 0}
+                  isLast={index === memberships.length - 1}
+                  initialValues={{ title: b.title, body: b.body }}
+                  modalTitle={`Membership — ${b.title}`}
+                />
+              )}
             </div>
           ))}
         </dl>
+        {editMode && (
+          <AddButton portfolioId={portfolioId!} kind="block" section="membership" label="Membership" />
+        )}
       </FeatureRow>
 
       <section aria-label="Institution and association affiliations">
         <p className="eyebrow" style={{ marginBottom: "32px" }}>Institution &amp; association affiliations</p>
         <div className="affiliation-grid">
-          {institutionAffiliations.map(([name, src, width, height]) => (
-            <article className="affiliation-card" key={name}>
+          {affiliations.map((b, index) => (
+            <article
+              className={`affiliation-card${editMode ? " has-controls" : ""}${editMode && !b.isVisible ? " is-hidden-record" : ""}`}
+              key={b.id}
+              style={{ "--aff-accent": b.accent || undefined } as CSSProperties}
+            >
               <div className="affiliation-logo">
-                <Image src={src} alt={`${name} logo`} width={width} height={height} />
+                <Image
+                  src={b.imageUrl}
+                  alt={`${b.title} logo`}
+                  width={200}
+                  height={80}
+                  unoptimized={b.imageUrl.endsWith(".svg")}
+                />
               </div>
-              <p>{name}</p>
+              <p>
+                <CanvasText editMode={editMode} as="span" value={b.title} label="affiliation name" target={{ kind: "block", id: b.id, section: "affiliation", field: "title" }} />
+                {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
+              </p>
+              {editMode && (
+                <ItemControls
+                  portfolioId={portfolioId!}
+                  kind="block"
+                  section="affiliation"
+                  recordId={b.id}
+                  isVisible={b.isVisible}
+                  isFirst={index === 0}
+                  isLast={index === affiliations.length - 1}
+                  initialValues={{ title: b.title, imageUrl: b.imageUrl, accent: b.accent }}
+                  modalTitle={`Affiliation — ${b.title}`}
+                />
+              )}
             </article>
           ))}
         </div>
+        {editMode && (
+          <AddButton portfolioId={portfolioId!} kind="block" section="affiliation" label="Affiliation" />
+        )}
       </section>
     </div>
   );

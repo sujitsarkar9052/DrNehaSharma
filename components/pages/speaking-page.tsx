@@ -2,27 +2,51 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { FeatureRow, PageHeading } from "@/components/portfolio-ui";
+import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { textToTags } from "@/lib/portfolio/repository";
+import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
-const talks = [
-  ["ACM lecture 01", "Demystifying Data Science", "An accessible introduction to the foundations, applications and growing influence of data science."],
-  ["ACM lecture 02", "Journey from Data to Data Product", "How raw data becomes useful intelligence, services and products that create organisational value."],
-  ["ACM lecture 03", "Network Analytics", "Understanding relationships, structures and influence within complex networks."],
-  ["ACM lecture 04", "Unchain the Block Chain", "A practical introduction to blockchain, distributed ledgers, opportunities and limitations."],
-  ["ACM lecture 05", "Use of Open Data for Sustainable Community", "How public data can support governance, sustainability and evidence-based community development."],
-  ["Sustainability session", "Data Science for Net-Zero Pathways", "Using AI, machine learning and open data for climate mitigation, energy efficiency and long-term sustainability planning."],
-] as const;
+export function SpeakingPage({ data, editable, portfolioId }: { data: PortfolioData } & PageEditProps) {
+  const { profile, texts, blocks } = data;
+  const editMode = editable === true && Boolean(portfolioId);
+  const talks = blocks.talk ?? [];
 
-export function SpeakingPage() {
   return (
     <div className="page-inner">
       <PageHeading
         eyebrow="Speaking & knowledge sharing"
         title={<>Complex ideas, explained with clarity and <em>context.</em></>}
-        summary="Dr. Sharma’s sessions combine technical knowledge, practical examples and accessible explanations for students, researchers, educators, professionals and institutional leaders."
+        summary={texts.speaking_summary}
+        summaryEdit={{ editMode, portfolioId, textKey: "speaking_summary" }}
       />
       <section className="talks-grid" aria-label="Selected talks">
-        {talks.map(([kicker, title, text]) => <article className="talk-card" key={title}><span className="card-kicker">{kicker}</span><h2>{title}</h2><p>{text}</p></article>)}
+        {talks.map((b, index) => (
+          <article className={`talk-card${editMode ? " has-controls" : ""}${editMode && !b.isVisible ? " is-hidden-record" : ""}`} key={b.id}>
+            <CanvasText editMode={editMode} as="span" className="card-kicker" value={b.kicker} label="talk kicker" placeholder="Kicker" target={{ kind: "block", id: b.id, section: "talk", field: "kicker" }} />
+            <h2>
+              <CanvasText editMode={editMode} as="span" value={b.title} label="talk title" target={{ kind: "block", id: b.id, section: "talk", field: "title" }} />
+              {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
+            </h2>
+            <CanvasText editMode={editMode} as="p" value={b.body} multiline label="talk description" target={{ kind: "block", id: b.id, section: "talk", field: "body" }} />
+            {editMode && (
+              <ItemControls
+                portfolioId={portfolioId!}
+                kind="block"
+                section="talk"
+                recordId={b.id}
+                isVisible={b.isVisible}
+                isFirst={index === 0}
+                isLast={index === talks.length - 1}
+                initialValues={{ kicker: b.kicker, title: b.title, body: b.body }}
+                modalTitle={`Talk — ${b.title}`}
+              />
+            )}
+          </article>
+        ))}
       </section>
+      {editMode && (
+        <AddButton portfolioId={portfolioId!} kind="block" section="talk" label="Talk" />
+      )}
       <FeatureRow
         reverse
         eyebrow="International engagement"
@@ -32,16 +56,22 @@ export function SpeakingPage() {
             <Image
               className="portrait-image"
               src="/Photos/20180121_113507.jpg"
-              alt="Dr. Neha Sharma speaking at a keynote, lecture, or international webinar"
+              alt={`${profile.fullName} speaking at a keynote, lecture, or international webinar`}
               fill
               sizes="(max-width: 1000px) calc(100vw - 48px), 42vw"
             />
           </div>
         }
-        tags={["Keynotes", "Academic conferences", "Faculty development", "Research workshops", "Student mentoring", "Panel discussions"]}
+        tags={textToTags(texts.tags_engagement)}
+        tagsEdit={{
+          editMode,
+          portfolioId,
+          textKey: "tags_engagement",
+          addLabel: "Add topic",
+        }}
       >
-        <p>Documented international activity includes a webinar on “Journey from Data to Data Product” for the University of Technology and Applied Sciences, Oman; practice-oriented knowledge sharing connected with DHBW Heidenheim, Germany; and conference leadership for BRAINCON 2026 in Singapore.</p>
-        <Link className="pill-outline feature-action" href="/contact">Invite Dr. Sharma</Link>
+        <CanvasText editMode={editMode} as="p" value={texts.engagement_body} multiline label="engagement copy" target={{ kind: "text", portfolioId: portfolioId!, textKey: "engagement_body" }} />
+        <Link className="pill-outline feature-action" href="/contact">Invite {profile.fullName}</Link>
       </FeatureRow>
     </div>
   );
