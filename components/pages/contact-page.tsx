@@ -1,5 +1,6 @@
 import { ContactForm } from "@/components/contact-form";
 import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { isValidEmail, linkedinDisplayLabel, safeHref } from "@/lib/portfolio/validation";
 import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
 export function ContactPage({ data, editable, portfolioId }: { data: PortfolioData } & PageEditProps) {
@@ -43,32 +44,76 @@ export function ContactPage({ data, editable, portfolioId }: { data: PortfolioDa
             <div className="contact-item">
               <dt>Email</dt>
               <dd>
-                <a href={`mailto:${profile.email || "nvsharma@rediffmail.com"}`}>
-                  {profile.email || "nvsharma@rediffmail.com"}
-                </a>
+                {editMode ? (
+                  <CanvasText
+                    editMode
+                    as="span"
+                    value={profile.email || ""}
+                    label="email"
+                    placeholder="Empty — click to add"
+                    target={{ kind: "profile", portfolioId: portfolioId!, field: "email" }}
+                  />
+                ) : (
+                  <a href={isValidEmail(profile.email) ? `mailto:${profile.email}` : "mailto:nvsharma@rediffmail.com"}>
+                    {profile.email || "nvsharma@rediffmail.com"}
+                  </a>
+                )}
               </dd>
             </div>
-            {profile.location && (
+            {(profile.location || editMode) && (
               <div className="contact-item">
                 <dt>Location</dt>
-                <dd>{profile.location}</dd>
+                <dd>
+                  <CanvasText
+                    editMode={editMode}
+                    as="span"
+                    value={profile.location || ""}
+                    label="location"
+                    placeholder="Empty — click to add"
+                    target={{ kind: "profile", portfolioId: portfolioId!, field: "location" }}
+                  />
+                </dd>
               </div>
             )}
-            <div className="contact-item">
-              <dt>LinkedIn</dt>
-              <dd>
-                <a href={profile.linkedinUrl} target="_blank" rel="noreferrer">
-                  dr-neha-sharma-2127141b
-                </a>
-              </dd>
-            </div>
-            {profile.websiteUrl && (
+            {(profile.linkedinUrl || editMode) && (
+              <div className="contact-item">
+                <dt>LinkedIn</dt>
+                <dd style={{ overflowWrap: "anywhere" }}>
+                  {editMode ? (
+                    <CanvasText
+                      editMode
+                      as="span"
+                      value={profile.linkedinUrl || ""}
+                      label="LinkedIn URL"
+                      placeholder="Empty — click to add"
+                      target={{ kind: "profile", portfolioId: portfolioId!, field: "linkedinUrl" }}
+                    />
+                  ) : (
+                    <a href={safeHref(profile.linkedinUrl)} target="_blank" rel="noopener noreferrer">
+                      {linkedinDisplayLabel(profile.linkedinUrl) || "LinkedIn"}
+                    </a>
+                  )}
+                </dd>
+              </div>
+            )}
+            {(profile.websiteUrl || editMode) && (
               <div className="contact-item">
                 <dt>Website</dt>
-                <dd>
-                  <a href={profile.websiteUrl} target="_blank" rel="noreferrer">
-                    {profile.websiteUrl.replace(/^https?:\/\//, "")}
-                  </a>
+                <dd style={{ overflowWrap: "anywhere" }}>
+                  {editMode ? (
+                    <CanvasText
+                      editMode
+                      as="span"
+                      value={profile.websiteUrl || ""}
+                      label="website URL"
+                      placeholder="Empty — click to add"
+                      target={{ kind: "profile", portfolioId: portfolioId!, field: "websiteUrl" }}
+                    />
+                  ) : (
+                    <a href={safeHref(profile.websiteUrl)} target="_blank" rel="noopener noreferrer">
+                      {profile.websiteUrl.replace(/^https?:\/\//, "")}
+                    </a>
+                  )}
                 </dd>
               </div>
             )}

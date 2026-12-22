@@ -1,9 +1,10 @@
-import Image from "next/image";
 import type { CSSProperties } from "react";
 
 import { FeatureRow, StatementBand } from "@/components/portfolio-ui";
-import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { AddButton, CanvasImage, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { SITE_IMAGES } from "@/lib/portfolio/edit-schema";
 import { textToTags } from "@/lib/portfolio/repository";
+import { isSafeHexColor } from "@/lib/portfolio/validation";
 import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
 export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData } & PageEditProps) {
@@ -23,7 +24,7 @@ export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData
           <h1 className="section-title">A career at the intersection of people, data and institutions.</h1>
         </div>
         <div className="mono-copy">
-          {aboutCopy.slice(0, 3).map((b) => (
+          {aboutCopy.slice(0, 3).map((b, idx) => (
             <p key={b.id} className={editMode ? "has-controls" : undefined}>
               <CanvasText editMode={editMode} as="span" value={b.body} multiline label="biography paragraph" target={{ kind: "block", id: b.id, section: "about_copy", field: "body" }} />
               {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
@@ -34,6 +35,8 @@ export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData
                   section="about_copy"
                   recordId={b.id}
                   isVisible={b.isVisible}
+                  isFirst={idx === 0}
+                  isLast={idx === aboutCopy.length - 1}
                   initialValues={{ body: b.body }}
                   modalTitle="Biography paragraph"
                 />
@@ -45,7 +48,9 @@ export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData
           )}
         </div>
         <div className="mono-copy">
-          {aboutCopy.slice(3).map((b) => (
+          {aboutCopy.slice(3).map((b, idx) => {
+            const fullIndex = idx + 3;
+            return (
             <p key={b.id} className={editMode ? "has-controls" : undefined}>
               <CanvasText editMode={editMode} as="span" value={b.body} multiline label="biography paragraph" target={{ kind: "block", id: b.id, section: "about_copy", field: "body" }} />
               {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
@@ -56,12 +61,15 @@ export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData
                   section="about_copy"
                   recordId={b.id}
                   isVisible={b.isVisible}
+                  isFirst={fullIndex === 0}
+                  isLast={fullIndex === aboutCopy.length - 1}
                   initialValues={{ body: b.body }}
                   modalTitle="Biography paragraph"
                 />
               )}
             </p>
-          ))}
+            );
+          })}
           <div className="signature-line" aria-hidden="true" />
         </div>
       </section>
@@ -78,12 +86,21 @@ export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData
         title="Learning that moves from knowledge to contribution."
         media={
           <div className="portrait-frame">
-            <Image
+            <CanvasImage
+              editMode={editMode}
               className="portrait-image"
-              src="/Photos/Kiran-Bedi-1-Copy.jpg"
-              alt="Dr. Neha Sharma with academic colleagues"
+              src={texts.image_about_education || SITE_IMAGES.image_about_education.defaultSrc}
+              alt={SITE_IMAGES.image_about_education.defaultAlt}
+              label={SITE_IMAGES.image_about_education.label}
+              buttonLabel="Change photo"
               fill
               sizes="(max-width: 1000px) calc(100vw - 48px), 42vw"
+              target={{
+                kind: "site",
+                portfolioId: portfolioId!,
+                imageKey: "image_about_education",
+                defaultSrc: SITE_IMAGES.image_about_education.defaultSrc,
+              }}
             />
           </div>
         }
@@ -133,12 +150,21 @@ export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData
         title="Community belongs at the centre of professional life."
         media={
           <div className="portrait-frame">
-            <Image
+            <CanvasImage
+              editMode={editMode}
               className="portrait-image"
-              src="/Photos/WhatsApp Image 2025-02-10 at 6.10.00 PM (1).jpeg"
-              alt="Dr. Neha Sharma at a professional community or conference event"
+              src={texts.image_about_memberships || SITE_IMAGES.image_about_memberships.defaultSrc}
+              alt={SITE_IMAGES.image_about_memberships.defaultAlt}
+              label={SITE_IMAGES.image_about_memberships.label}
+              buttonLabel="Change photo"
               fill
               sizes="(max-width: 1000px) calc(100vw - 48px), 42vw"
+              target={{
+                kind: "site",
+                portfolioId: portfolioId!,
+                imageKey: "image_about_memberships",
+                defaultSrc: SITE_IMAGES.image_about_memberships.defaultSrc,
+              }}
             />
           </div>
         }
@@ -180,15 +206,19 @@ export function AboutPage({ data, editable, portfolioId }: { data: PortfolioData
             <article
               className={`affiliation-card${editMode ? " has-controls" : ""}${editMode && !b.isVisible ? " is-hidden-record" : ""}`}
               key={b.id}
-              style={{ "--aff-accent": b.accent || undefined } as CSSProperties}
+              style={{ "--aff-accent": isSafeHexColor(b.accent) && b.accent ? b.accent : undefined } as CSSProperties}
             >
               <div className="affiliation-logo">
-                <Image
+                <CanvasImage
+                  editMode={editMode}
                   src={b.imageUrl}
                   alt={`${b.title} logo`}
+                  label={`${b.title} logo`}
+                  buttonLabel="Change logo"
                   width={200}
                   height={80}
-                  unoptimized={b.imageUrl.endsWith(".svg")}
+                  placeholderText="Add logo"
+                  target={{ kind: "block", portfolioId: portfolioId!, id: b.id }}
                 />
               </div>
               <p>

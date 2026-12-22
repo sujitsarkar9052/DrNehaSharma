@@ -1,6 +1,7 @@
 // Visual editor shell. Server-gated: unauthenticated visitors get the login
 // form, non-owners get a 403 — never the editor. Authenticated owners see
 // their live portfolio with edit affordances (?page= switches preview).
+import type { Metadata } from "next";
 import Link from "next/link";
 import { AboutPage } from "@/components/pages/about-page";
 import { ContactPage } from "@/components/pages/contact-page";
@@ -11,14 +12,20 @@ import { ResearchPage } from "@/components/pages/research-page";
 import { SpeakingPage } from "@/components/pages/speaking-page";
 import { LoginForm } from "@/components/edit/LoginForm";
 import { ProfileEditButton } from "@/components/edit/controls";
-import { CanvasText } from "@/components/edit/lazy";
+import { CanvasImage, CanvasText } from "@/components/edit/lazy";
 import { signOutAction } from "@/lib/portfolio/actions";
+import { DEFAULT_PROFILE_IMAGE } from "@/lib/portfolio/edit-schema";
 import { getOwnerPortfolioData } from "@/lib/portfolio/repository";
 import { currentPortfolioSlug } from "@/lib/portfolio/subdomain";
-import { authConfigured, isAuthenticated } from "@/lib/auth/session";
+import { authConfigured, getSessionPayload } from "@/lib/auth/session";
 import type { Profile } from "@/lib/portfolio/types";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Portfolio Editor",
+  robots: { index: false, follow: false, nocache: true },
+};
 
 const EDIT_PAGES = [
   { key: "home", label: "Home" },
@@ -38,7 +45,6 @@ function profileToValues(profile: Profile): Record<string, unknown> {
     headline: profile.headline,
     biography: profile.biography,
     profileImageUrl: profile.profileImageUrl,
-    bannerImageUrl: profile.bannerImageUrl,
     email: profile.email,
     location: profile.location,
     websiteUrl: profile.websiteUrl,
@@ -62,15 +68,17 @@ export default async function EditPage({
         <p className="eyebrow">Editor unavailable</p>
         <h1 className="section-title">Set the owner credentials first.</h1>
         <p className="contact-copy">
-          Add <code>CMS_ADMIN_PASSWORD</code> and <code>CMS_SESSION_SECRET</code> to{" "}
-          <code>.env.local</code> (see <code>.env.example</code>) and restart the
-          server, then return here.
+          Add <code>CMS_ADMIN_EMAIL</code>, <code>CMS_ADMIN_PASSWORD</code> (prefer a salted{" "}
+          <code>scrypt$</code> hash via <code>npm run cms:hash-password</code>), and a{" "}
+          <code>CMS_SESSION_SECRET</code> of at least 32 characters to <code>.env.local</code>,
+          restart the server, and return here.
         </p>
       </div>
     );
   }
 
-  if (!(await isAuthenticated())) return <LoginForm />;
+  const session = await getSessionPayload();
+  if (!session) return <LoginForm />;
 
   const slug = await currentPortfolioSlug();
   const data = await getOwnerPortfolioData(slug);
@@ -106,16 +114,16 @@ export default async function EditPage({
           <Link
             key={p.key}
             className={`edit-page-link${active === p.key ? " is-current" : ""}`}
-            href={p.key === "home" ? "/edit" : `/edit?page=${p.key}`}
+            href={p.key === "home" ? "/edit2490" : `/edit2490?page=${p.key}`}
           >
             {p.label}
           </Link>
         ))}
         <span className="edit-spacer" />
-        <Link className="edit-view" href="/" target="_blank" rel="noreferrer">
+        <Link className="edit-view" href="/" target="_blank" rel="noopener noreferrer">
           View site ↗
         </Link>
-        <span className="edit-owner">Owner</span>
+        <span className="edit-owner" title="Signed-in owner">{session.email}</span>
         <form action={signOutAction}>
           <button className="edit-signout" type="submit">Sign out</button>
         </form>
@@ -150,6 +158,25 @@ export default async function EditPage({
             label="biography"
             target={{ kind: "profile", portfolioId: data.portfolio.id, field: "biography" }}
           />
+          <div className="edit-profile-portrait">
+            <div className="edit-profile-portrait-frame">
+              <CanvasImage
+                editMode
+                className="portrait-image"
+                src={data.profile.profileImageUrl || DEFAULT_PROFILE_IMAGE}
+                alt={`${data.profile.fullName} portrait`}
+                label="portrait photo"
+                buttonLabel="Change portrait"
+                fill
+                sizes="220px"
+                target={{
+                  kind: "profile",
+                  portfolioId: data.portfolio.id,
+                  defaultSrc: DEFAULT_PROFILE_IMAGE,
+                }}
+              />
+            </div>
+          </div>
           <dl className="contact-list">
             {(
               [
@@ -159,6 +186,10 @@ export default async function EditPage({
                 ["Website", "websiteUrl", data.profile.websiteUrl],
                 ["LinkedIn", "linkedinUrl", data.profile.linkedinUrl],
                 ["ORCID", "orcidUrl", data.profile.orcidUrl],
+                ["ORCID iD", "orcidId", data.profile.orcidId],
+                ["ACM Speaker", "acmSpeakerUrl", data.profile.acmSpeakerUrl],
+                ["ICDMAI", "icdmaiUrl", data.profile.icdmaiUrl],
+                ["BRAIN", "brainUrl", data.profile.brainUrl],
               ] as const
             ).map(([label, field, value]) => (
               <div className="contact-item has-controls" key={label}>
@@ -175,7 +206,6 @@ export default async function EditPage({
                 </dd>
               </div>
             ))}
-            <div className="contact-item"><dt>Portrait</dt><dd style={{ overflowWrap: "anywhere" }}>{data.profile.profileImageUrl || "—"}</dd></div>
           </dl>
           <div style={{ marginTop: 24 }}>
             <ProfileEditButton portfolioId={data.portfolio.id} profile={profileToValues(data.profile)} />

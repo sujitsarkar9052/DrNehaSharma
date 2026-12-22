@@ -44,6 +44,8 @@ next-env.d.ts
 # cms content
 public/uploads/*
 !public/uploads/.gitkeep
+data/uploads/*
+data/.revoked-sessions.json
 data/*.bak
 data/*.tmp
 

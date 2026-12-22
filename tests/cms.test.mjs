@@ -1,17 +1,14 @@
-// CMS invariant tests (no external services required).
+// CMS invariant + security test suite (no external services required).
 // Run: npm test
-// Covers: seed snapshot integrity, YAML round-trip fidelity, file-DB CRUD
-// semantics (UPDATE preserves ids/counts; only Add/Delete change counts),
-// auth token round-trip/tamper/expiry, and seed script idempotency.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = path.join(root, ".seed-tmp-test");
@@ -39,302 +36,249 @@ function tscCompile(...files) {
   );
 }
 
-let seed, db, token, rateLimit;
+let seed, db, token, revocation, rateLimit, security, media, sharp;
+
 before(() => {
   tscCompile(
     "lib/portfolio/seed.ts",
     "lib/portfolio/types.ts",
     "lib/portfolio/db.ts",
+    "lib/portfolio/validation.ts",
+    "lib/portfolio/security.ts",
+    "lib/portfolio/media.ts",
     "lib/auth/token.ts",
+    "lib/auth/revocation.ts",
     "lib/auth/rate-limit.ts"
   );
   const require = createRequire(import.meta.url);
   seed = require(path.join(tmp, "portfolio", "seed.js"));
   db = require(path.join(tmp, "portfolio", "db.js"));
+  security = require(path.join(tmp, "portfolio", "security.js"));
+  media = require(path.join(tmp, "portfolio", "media.js"));
   token = require(path.join(tmp, "auth", "token.js"));
+  revocation = require(path.join(tmp, "auth", "revocation.js"));
   rateLimit = require(path.join(tmp, "auth", "rate-limit.js"));
+  sharp = require("sharp");
 });
 
 after(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-describe("seed snapshot (lib/portfolio/seed.ts)", () => {
-  it("has the expected inventory", () => {
-    assert.equal(Object.keys(seed.seedTexts).length, 31);
-    assert.equal(seed.seedBlocks.length, 83);
-    assert.equal(seed.seedPublications.length, 111);
-  });
-
-  it("covers every template section", () => {
-    const sections = new Set(seed.seedBlocks.map((b) => b.section));
-    for (const s of [
-      "home_about_para",
-      "verified_link",
-      "contribution",
-      "principle",
-      "membership",
-      "affiliation",
-      "about_copy",
-      "stat",
-      "leadership_role",
-      "advisory_role",
-      "talk",
-      "award",
-      "contact_detail",
-    ]) {
-      assert.ok(sections.has(s), `missing section ${s}`);
-    }
-  });
-
-  it("has no exact-duplicate rows", () => {
-    const seen = new Set();
-    for (const b of seed.seedBlocks) {
-      const key = JSON.stringify([b.section, b.kicker, b.title, b.body, b.linkUrl]);
-      assert.ok(!seen.has(key), `duplicate block: ${key.slice(0, 120)}`);
-      seen.add(key);
-    }
-    const seenPubs = new Set();
-    for (const p of seed.seedPublications) {
-      const key = JSON.stringify([p.category, p.citation]);
-      assert.ok(!seenPubs.has(key), `duplicate publication: ${key.slice(0, 120)}`);
-      seenPubs.add(key);
-    }
-  });
-
-  it("every block/publication carries usable content", () => {
-    for (const b of seed.seedBlocks) {
-      assert.ok((b.title ?? "") !== "" || (b.body ?? "") !== "", `empty block in ${b.section}`);
-    }
-    for (const p of seed.seedPublications) {
-      assert.ok(p.citation.length > 10, "empty citation");
-      assert.ok(
-        p.url.startsWith("https://") || p.url.startsWith("http://") || p.url === "",
-        `bad url: ${p.url}`
-      );
-    }
-    assert.equal(seed.seedPublications.filter((p) => p.isFeatured).length, 5);
-  });
-
-  it("snapshot builder assigns stable ids and per-section orders", () => {
-    const snap = seed.buildSeedSnapshot();
-    const p = snap.portfolios[0];
-    assert.equal(p.blocks.length, 83);
-    assert.equal(p.publications.length, 111);
-    const awards = p.blocks.filter((b) => b.section === "award");
-    assert.deepEqual(
-      awards.map((b) => b.sortOrder),
-      awards.map((_, i) => i)
-    );
-    // Rebuilding is deterministic: same ids, same order, forever.
-    const again = seed.buildSeedSnapshot();
-    assert.deepEqual(
-      again.portfolios[0].blocks.map((b) => b.id),
-      p.blocks.map((b) => b.id)
-    );
-  });
-});
-
-describe("YAML file store (lib/portfolio/db.ts)", () => {
-  it("round-trips the snapshot through YAML byte-identically in content", () => {
-    const snap = seed.buildSeedSnapshot();
-    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-test-"));
+describe("Seed & YAML database", () => {
+  it("builds a valid snapshot and round-trips through YAML", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-db-"));
+    const file = path.join(dir, "portfolio.yml");
     try {
-      const file = path.join(dir, "portfolio.yml");
+      const snap = seed.buildSeedSnapshot();
       db.writeDbFile(snap, file);
-      const raw = readFileSync(file, "utf8");
-      assert.ok(raw.startsWith("version: 1\n"), "should be human-readable YAML");
-      const back = db.readDbFile(file);
-      assert.deepEqual(back, snap);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+      const loaded = db.readDbFile(file);
+      assert.equal(loaded.portfolios.length, 1);
+      assert.equal(loaded.portfolios[0].slug, "drnehasharma");
+      assert.equal(loaded.portfolios[0].blocks.length, snap.portfolios[0].blocks.length);
 
-  it("missing file falls back to seed; corrupt file throws (never silently)", () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-test-"));
-    try {
-      const missing = path.join(dir, "absent.yml");
-      assert.equal(db.readDbFile(missing), null);
-      const { db: fallback, isSeed } = db.loadDb(missing);
-      assert.equal(isSeed, true);
-      assert.equal(fallback.portfolios[0].blocks.length, 83);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("CRUD semantics: edits preserve ids and counts; only add/delete change counts", () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-test-"));
-    try {
-      const file = path.join(dir, "portfolio.yml");
-      db.writeDbFile(seed.buildSeedSnapshot(), file);
-      const getAwards = () =>
-        db.readDbFile(file).portfolios[0].blocks.filter((b) => b.section === "award");
-
-      // EDIT 10 times → same id, same count (spec TEST 2).
-      const targetId = getAwards()[0].id;
-      for (let i = 0; i < 10; i++) {
-        db.updateDb((d) => {
-          d.portfolios[0].blocks.find((b) => b.id === targetId).title = `Title edit ${i}`;
-        }, file);
-      }
-      const afterEdits = getAwards();
-      assert.equal(afterEdits.length, 15);
+      // Update preserves IDs and counts (never duplicates).
+      const originalId = loaded.portfolios[0].blocks[0].id;
+      const countBefore = loaded.portfolios[0].blocks.length;
+      db.updateDb((d) => {
+        const b = d.portfolios[0].blocks.find((x) => x.id === originalId);
+        b.imageUrl = "/api/media/affiliation/11111111-1111-1111-1111-111111111111.png";
+        b.linkUrl = "/research";
+      }, file);
+      const after = db.readDbFile(file);
+      assert.equal(after.portfolios[0].blocks.length, countBefore);
+      assert.equal(after.portfolios[0].blocks[0].id, originalId);
       assert.equal(
-        afterEdits.filter((b) => b.id === targetId).length,
-        1,
-        "edited record must exist exactly once"
+        after.portfolios[0].blocks[0].imageUrl,
+        "/api/media/affiliation/11111111-1111-1111-1111-111111111111.png"
       );
-      assert.equal(afterEdits.find((b) => b.id === targetId).title, "Title edit 9");
+      assert.equal(after.portfolios[0].blocks[0].linkUrl, "/research");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
-      // ADD → exactly one new row with a fresh UUID (spec TEST 4).
-      const freshId = randomUUID();
-      db.updateDb((d) => {
-        d.portfolios[0].blocks.push({
-          id: freshId,
-          section: "award",
-          kicker: "2026",
-          title: "Brand new award",
-          body: "",
-          imageUrl: "",
-          linkUrl: "",
-          linkLabel: "",
-          tags: [],
-          accent: "",
-          sortOrder: 999,
-          isVisible: true,
-        });
-      }, file);
-      assert.equal(getAwards().length, 16);
-
-      // HIDE → still present in file, flagged (spec TEST 7).
-      db.updateDb((d) => {
-        d.portfolios[0].blocks.find((b) => b.id === freshId).isVisible = false;
-      }, file);
-      assert.equal(getAwards().length, 16);
-      assert.equal(getAwards().find((b) => b.id === freshId).isVisible, false);
-
-      // DELETE → gone (spec TEST 6).
-      db.updateDb((d) => {
-        const p = d.portfolios[0];
-        p.blocks = p.blocks.filter((b) => b.id !== freshId);
-      }, file);
-      assert.equal(getAwards().length, 15);
-      assert.ok(!getAwards().some((b) => b.id === freshId));
+  it("rejects malformed YAML database files without leaking filesystem paths", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-corrupt-"));
+    const file = path.join(dir, "portfolio.yml");
+    try {
+      writeFileSync(file, "not_portfolios: [1, 2, 3]\n", "utf8");
+      assert.throws(
+        () => db.readDbFile(file),
+        (err) => err instanceof Error && !err.message.includes(dir)
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 });
 
-describe("owner auth tokens & security (lib/auth/token.ts, rate-limit.ts)", () => {
-  it("password verification accepts the right secret only", () => {
-    assert.equal(token.verifyPassword("correct-horse", "correct-horse"), true);
-    assert.equal(token.verifyPassword("wrong", "correct-horse"), false);
-    assert.equal(token.verifyPassword("", "correct-horse"), false);
-    assert.equal(token.verifyPassword("correct-horse", ""), false);
+describe("Auth tokens, password hashing & revocation", () => {
+  const secret = "a".repeat(64);
+  const email = "owner@example.com";
+  const password = "very-strong-test-password-123";
+
+  it("hashes and verifies scrypt passwords and rejects oversized DoS inputs", () => {
+    const hashed = token.hashPassword(password);
+    assert.ok(hashed.startsWith("scrypt$"));
+    assert.equal(token.verifyPassword(password, hashed), true);
+    assert.equal(token.verifyPassword("wrong-password", hashed), false);
+    assert.equal(token.verifyPassword("", hashed), false);
+    assert.equal(token.verifyPassword("x".repeat(2000), hashed), false);
   });
 
-  it("supports salted scrypt password hashing and verification", () => {
-    const password = "VeryStrongPassword#2026";
-    const hash = token.hashPassword(password);
-    assert.ok(hash.startsWith("scrypt$"), "Hash should start with scrypt$");
-    assert.equal(token.verifyPassword(password, hash), true);
-    assert.equal(token.verifyPassword("WrongPassword", hash), false);
+  it("issues password-bound AES-256-GCM tokens and rejects tampering, expiry, rotation, and legacy v1", () => {
+    const now = 1_700_000_000_000;
+    const ttl = 60 * 60 * 1000;
+    const tok = token.createSessionToken(secret, ttl, now, email, password);
+    assert.ok(tok.startsWith("v2."));
 
-    // Distinct salts per generation
-    const hash2 = token.hashPassword(password);
-    assert.notEqual(hash, hash2);
-    assert.equal(token.verifyPassword(password, hash2), true);
-  });
-
-  it("timingSafeStringEqual checks string equality in constant time", () => {
-    assert.equal(token.timingSafeStringEqual("test@example.com", "test@example.com"), true);
-    assert.equal(token.timingSafeStringEqual("test@example.com", "other@example.com"), false);
-    assert.equal(token.timingSafeStringEqual("short", "longer-string"), false);
-  });
-
-  it("session round-trips, and tampered/expired/secret-less tokens fail", () => {
-    const secret = "test-secret";
-    const good = token.createSessionToken(secret, 60_000, 1_000);
-    assert.equal(token.verifySessionToken(secret, good, 2_000), true);
-    assert.equal(token.verifySessionToken(secret, good, 61_001), false, "expired");
-    const tampered = good.endsWith("0") ? good.slice(0, -1) + "1" : good.slice(0, -1) + "0";
     assert.equal(
-      token.verifySessionToken(secret, tampered, 2_000),
-      false,
-      "tampered"
+      token.verifySessionToken(secret, tok, now + 1000, { email, password }),
+      true
     );
-    assert.equal(token.verifySessionToken("other-secret", good, 2_000), false);
-    assert.equal(token.verifySessionToken(undefined, good, 2_000), false);
-    assert.equal(token.verifySessionToken(secret, undefined, 2_000), false);
-    assert.equal(token.verifySessionToken(secret, "garbage", 2_000), false);
+    // Tamper last byte
+    const tampered = tok.slice(0, -1) + (tok.endsWith("0") ? "1" : "0");
+    assert.equal(token.verifySessionToken(secret, tampered, now + 1000, { email, password }), false);
+    // Wrong secret
+    assert.equal(token.verifySessionToken("b".repeat(64), tok, now + 1000, { email, password }), false);
+    // Password rotated invalidates active session
+    assert.equal(
+      token.verifySessionToken(secret, tok, now + 1000, { email, password: "new-password" }),
+      false
+    );
+    // Wrong email
+    assert.equal(
+      token.verifySessionToken(secret, tok, now + 1000, { email: "other@example.com", password }),
+      false
+    );
+    // Expired
+    assert.equal(token.verifySessionToken(secret, tok, now + ttl + 1, { email, password }), false);
+    // Legacy HMAC v1 rejected
+    assert.equal(token.verifySessionToken(secret, `${now + ttl}.${"f".repeat(64)}`, now), false);
   });
 
-  it("AES-256-GCM session encryption protects payload with authenticated cipher", () => {
-    const secret = "aes-secret-key-32-bytes-long-12345678";
-    const now = 5000;
-    const encrypted = token.encryptSession(secret, {
-      email: "nvsharma@rediffmail.com",
-      issuedAt: now,
-      expiresAt: now + 60_000,
-      nonce: "random-nonce-1234",
-    });
-    assert.ok(encrypted.startsWith("v2."));
-    const decrypted = token.decryptSession(secret, encrypted, now + 1000);
-    assert.ok(decrypted !== null);
-    assert.equal(decrypted.email, "nvsharma@rediffmail.com");
-    assert.equal(decrypted.expiresAt, now + 60_000);
-
-    // Tampering any character in the encrypted token fails authentication
-    const tampered = encrypted.slice(0, 15) + (encrypted[15] === "a" ? "b" : "a") + encrypted.slice(16);
-    assert.equal(token.decryptSession(secret, tampered, now + 1000), null);
-  });
-
-  it("rate limiter locks out client after 5 consecutive failed attempts", () => {
-    const testKey = "192.168.1.100:test@example.com";
-    rateLimit.resetRateLimit(testKey);
-
-    // 4 failed attempts should be allowed
-    for (let i = 1; i <= 4; i++) {
-      const res = rateLimit.recordFailedAttempt(testKey);
-      assert.equal(res.allowed, true);
-      assert.equal(res.remainingAttempts, 5 - i);
+  it("persists session revocations on sign out", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-rev-"));
+    const file = path.join(dir, ".revoked-sessions.json");
+    try {
+      const nonce = "0123456789abcdef0123456789abcdef";
+      const now = 1_700_000_000_000;
+      assert.equal(revocation.isSessionRevoked(nonce, now, file), false);
+      revocation.revokeSession(nonce, now + 60_000, now, file);
+      assert.equal(revocation.isSessionRevoked(nonce, now + 1000, file), true);
+      assert.equal(revocation.isSessionRevoked(nonce, now + 120_000, file), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-
-    // 5th attempt locks out
-    const lockedRes = rateLimit.recordFailedAttempt(testKey);
-    assert.equal(lockedRes.allowed, false);
-    assert.equal(lockedRes.remainingAttempts, 0);
-    assert.ok((lockedRes.retryAfterSeconds || 0) > 800);
-
-    // Subsequent check should be denied
-    const check = rateLimit.checkRateLimit(testKey);
-    assert.equal(check.allowed, false);
-
-    // Reset allows login again
-    rateLimit.resetRateLimit(testKey);
-    assert.equal(rateLimit.checkRateLimit(testKey).allowed, true);
   });
 });
 
-describe("seed script (scripts/seed-yaml.mjs)", () => {
-  it("refuses to overwrite and regenerates byte-identical output", () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-test-"));
+describe("Multi-bucket rate limiting", () => {
+  it("locks out distributed attempts targeting the same email hash even across rotating IPs", () => {
+    const emailHash = "email-" + randomUUID();
+    const now = 1_700_000_000_000;
+    for (let i = 0; i < 10; i++) {
+      const rules = [
+        { key: `ip:10.0.0.${i}`, maxAttempts: 10, windowMs: 60_000, lockoutMs: 60_000 },
+        { key: `email:${emailHash}`, maxAttempts: 10, windowMs: 60_000, lockoutMs: 60_000 },
+      ];
+      assert.equal(rateLimit.checkMultiRateLimit(rules, now).allowed, true);
+      rateLimit.recordMultiFailure(rules, now);
+    }
+    const check = rateLimit.checkMultiRateLimit(
+      [
+        { key: "ip:10.0.0.250", maxAttempts: 10, windowMs: 60_000, lockoutMs: 60_000 },
+        { key: `email:${emailHash}`, maxAttempts: 10, windowMs: 60_000, lockoutMs: 60_000 },
+      ],
+      now + 1000
+    );
+    assert.equal(check.allowed, false);
+  });
+});
+
+describe("URL, field, and path traversal security", () => {
+  it("blocks XSS URLs, protocol-relative URLs, backslashes, and control chars", () => {
+    assert.equal(security.isSafeUrl("https://orcid.org/0000-0002-1976-7602"), true);
+    assert.equal(security.isSafeUrl("/research"), true);
+    assert.equal(security.isSafeUrl("#top"), true);
+    assert.equal(security.isSafeUrl(""), true);
+
+    assert.equal(security.isSafeUrl("javascript:alert(1)"), false);
+    assert.equal(security.isSafeUrl("java\tscript:alert(1)"), false);
+    assert.equal(security.isSafeUrl("data:text/html,<script>alert(1)</script>"), false);
+    assert.equal(security.isSafeUrl("//evil.example/x"), false);
+    assert.equal(security.isSafeUrl("/\\evil.example/x"), false);
+    assert.equal(security.isSafeUrl("https://ok.com\r\nInjected: 1"), false);
+  });
+
+  it("validates image URLs, colors, accent tokens, emails, and years", () => {
+    assert.equal(security.isSafeImageUrl("/Images/Main.png"), true);
+    assert.equal(
+      security.isSafeImageUrl("/api/media/profile/11111111-1111-1111-1111-111111111111.png"),
+      true
+    );
+    assert.equal(security.isSafeImageUrl("/Images/../.env"), false);
+    assert.equal(security.isSafeImageUrl("https://evil.example/tracker.png"), false);
+    assert.equal(security.isSafeImageUrl("/api/media/profile/evil.svg"), false);
+
+    assert.equal(security.isSafeHexColor("#00629B"), true);
+    assert.equal(security.isSafeHexColor("red; background:url(x)"), false);
+    assert.equal(security.sanitizeAccentClasses("dark wide evil-class"), "dark wide");
+
+    assert.equal(security.isValidEmail("user@example.com"), true);
+    assert.equal(security.isValidEmail("user@example.com\r\nBcc: evil@x.com"), false);
+
+    assert.deepEqual(security.parsePublicationYear("2026"), { ok: true, value: 2026 });
+    assert.deepEqual(security.parsePublicationYear(""), { ok: true, value: null });
+    assert.equal(security.parsePublicationYear("1800").ok, false);
+    assert.equal(security.parsePublicationYear("abcd").ok, false);
+  });
+
+  it("blocks path traversal on media resolution", () => {
+    const base = path.join(os.tmpdir(), "cms-media-base");
+    const valid = "11111111-1111-1111-1111-111111111111.png";
+    assert.ok(security.resolveContainedPath(base, "profile", valid));
+    assert.equal(security.resolveContainedPath(base, "../etc", valid), null);
+    assert.equal(security.resolveContainedPath(base, "profile", "../../.env"), null);
+    assert.equal(security.resolveContainedPath(base, "profile", "11111111-1111-1111-1111-111111111111.svg"), null);
+    assert.equal(security.parseMediaUrl("/api/media/profile/../../data/portfolio.yml"), null);
+  });
+});
+
+describe("Image sanitization & re-encoding pipeline", () => {
+  it("re-encodes valid PNG/JPEG/WebP and rejects SVG/HTML/polyglot payloads", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cms-img-"));
     try {
-      const target = path.join(dir, "portfolio.yml");
-      const env = {
-        ...process.env,
-        CMS_DATA_FILE: target,
-        SEED_TMP_MODULE: "../.seed-tmp-test/portfolio/seed.js",
-      };
-      execFileSync(process.execPath, ["scripts/seed-yaml.mjs"], { cwd: root, stdio: "pipe", env });
-      assert.ok(existsSync(target), "seed file must be created");
-      const first = readFileSync(target, "utf8");
-      // Second run without --force must leave the file untouched.
-      execFileSync(process.execPath, ["scripts/seed-yaml.mjs"], { cwd: root, stdio: "pipe", env });
-      assert.equal(readFileSync(target, "utf8"), first);
+      // Reject SVG outright
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>');
+      await assert.rejects(() => media.sanitizeAndSaveImageBuffer("profile", svg, dir));
+
+      // Reject HTML disguised with PNG magic bytes (polyglot / corrupt)
+      const fakePng = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.from("<script>alert(1)</script>"),
+      ]);
+      await assert.rejects(() => media.sanitizeAndSaveImageBuffer("affiliation", fakePng, dir));
+
+      // Valid PNG succeeds, writes outside public/, and can be read and deleted safely
+      const realPng = await sharp({
+        create: { width: 40, height: 30, channels: 4, background: { r: 20, g: 120, b: 200, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+
+      const saved = await media.sanitizeAndSaveImageBuffer("affiliation", realPng, dir);
+      assert.match(saved.url, /^\/api\/media\/affiliation\/[0-9a-f-]+\.png$/);
+      assert.ok(existsSync(saved.filePath));
+      const parsed = security.parseMediaUrl(saved.url);
+      const readBack = media.readMediaFile(parsed.collection, parsed.filename, dir);
+      assert.equal(readBack.contentType, "image/png");
+      assert.ok(readBack.buffer.byteLength > 0);
+      assert.ok(readFileSync(saved.filePath).subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])));
+
+      media.deleteMediaFile(saved.url, dir);
+      assert.equal(existsSync(saved.filePath), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

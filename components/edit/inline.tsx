@@ -4,9 +4,8 @@
 // blur (or Enter / Ctrl+Enter) to save. No popups for text.
 //
 // React + contentEditable discipline: the element is uncontrolled while
-// editing (React never rewrites its children mid-edit — identical text
-// reconciles to no DOM mutation), the last-saved value lives in a ref, and
-// external updates only touch the DOM when NOT editing.
+// editing, the last-saved value lives in a ref, and external updates only
+// touch the DOM when NOT editing.
 import { createElement, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ElementType } from "react";
 import { useRouter } from "next/navigation";
@@ -70,8 +69,6 @@ export function InlineEditor({
   const [error, setError] = useState<string | null>(null);
   const [isEmpty, setIsEmpty] = useState(() => value.trim() === "");
 
-  // External updates (e.g. after another control saves) sync the DOM,
-  // but never while the user is typing.
   useEffect(() => {
     savedRef.current = value;
     if (!editing && ref.current && ref.current.innerText !== value) {
@@ -115,19 +112,23 @@ export function InlineEditor({
     }
     setSaving(true);
     setError(null);
-    const result = await persist(target, text);
-    setSaving(false);
-    if (!result.ok) {
-      // Keep the user's text in place and show the problem.
-      setError(result.error ?? "Save failed.");
-      return;
+    try {
+      const result = await persist(target, text);
+      setSaving(false);
+      if (!result.ok) {
+        setError(result.error ?? "Save failed.");
+        return;
+      }
+      savedRef.current = text;
+      setSavedFlash(true);
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => setSavedFlash(false), 1200);
+      exitEdit();
+      router.refresh();
+    } catch {
+      setSaving(false);
+      setError("Save failed. Check your connection.");
     }
-    savedRef.current = text;
-    setSavedFlash(true);
-    if (flashTimer.current) clearTimeout(flashTimer.current);
-    flashTimer.current = setTimeout(() => setSavedFlash(false), 1200);
-    exitEdit();
-    router.refresh();
   };
 
   const classes = [
@@ -142,58 +143,65 @@ export function InlineEditor({
 
   return (
     <>
-      {createElement(as, {
-        ref,
-        className: classes,
-        style,
-        contentEditable: editing,
-        suppressContentEditableWarning: true,
-        spellCheck: false,
-        title: label ? `Click to edit ${label}` : "Click to edit",
-        "data-ph": editing && isEmpty ? (placeholder ?? "Type here…") : undefined,
-        onInput: () => {
-          if (ref.current) setIsEmpty(ref.current.innerText.trim() === "");
-        },
-        onClick: (event: React.MouseEvent) => {
-          if (editing) return;
-          // Never follow links or bubble into cards while entering edit mode.
-          event.preventDefault();
-          event.stopPropagation();
-          setError(null);
-          setEditing(true);
-          requestAnimationFrame(() => ref.current?.focus());
-        },
-        onBlur: () => {
-          void commit();
-        },
-        onKeyDown: (event: React.KeyboardEvent) => {
-          if (event.key === "Escape") {
+      {createElement(
+        as,
+        {
+          ref,
+          className: classes,
+          style,
+          contentEditable: editing,
+          suppressContentEditableWarning: true,
+          spellCheck: false,
+          title: label ? `Click to edit ${label}` : "Click to edit",
+          "data-ph": editing && isEmpty ? (placeholder ?? "Type here…") : undefined,
+          onInput: () => {
+            if (ref.current) setIsEmpty(ref.current.innerText.trim() === "");
+          },
+          onClick: (event: React.MouseEvent) => {
+            // Never follow ancestor links even while already editing.
             event.preventDefault();
-            cancel();
-          } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
+            event.stopPropagation();
+            if (editing) return;
+            setError(null);
+            setEditing(true);
+            requestAnimationFrame(() => ref.current?.focus());
+          },
+          onBlur: () => {
             void commit();
-          } else if (event.key === "Enter" && !multiline) {
+          },
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancel();
+            } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              void commit();
+            } else if (event.key === "Enter" && !multiline) {
+              event.preventDefault();
+              void commit();
+            }
+          },
+          onPaste: (event: React.ClipboardEvent) => {
+            // Plain text only — never inherit foreign formatting.
             event.preventDefault();
-            void commit();
-          }
+            const text = event.clipboardData.getData("text/plain");
+            try {
+              document.execCommand(
+                "insertText",
+                false,
+                multiline ? text : text.replace(/[\r\n]+/g, " ")
+              );
+            } catch {
+              const selection = window.getSelection();
+              if (!selection || selection.rangeCount === 0) return;
+              selection.deleteFromDocument();
+              selection.getRangeAt(0).insertNode(document.createTextNode(text));
+              selection.collapseToEnd();
+            }
+          },
         },
-        onPaste: (event: React.ClipboardEvent) => {
-          // Plain text only — never inherit foreign formatting.
-          event.preventDefault();
-          const text = event.clipboardData.getData("text/plain");
-          try {
-            document.execCommand("insertText", false, multiline ? text : text.replace(/[\r\n]+/g, " "));
-          } catch {
-            // Older engine without execCommand: fall back to typing target.
-            const selection = window.getSelection();
-            if (!selection || selection.rangeCount === 0) return;
-            selection.deleteFromDocument();
-            selection.getRangeAt(0).insertNode(document.createTextNode(text));
-            selection.collapseToEnd();
-          }
-        },
-      }, value)}
+        value
+      )}
       {error && (
         <span className="canvas-error" role="alert">
           {error}

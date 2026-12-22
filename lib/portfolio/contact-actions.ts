@@ -1,6 +1,13 @@
 "use server";
 
+import { headers } from "next/headers";
 import { Resend } from "resend";
+import {
+  checkMultiRateLimit,
+  clientIpFromHeaders,
+  recordMultiFailure,
+} from "@/lib/auth/rate-limit";
+import { isValidEmail, sanitizeText, stripHeaderBreaks } from "./security";
 
 export interface ContactFormData {
   name: string;
@@ -15,12 +22,17 @@ export interface ContactActionResult {
   error?: string;
 }
 
-const OWNER_EMAIL = "nvsharma@rediffmail.com";
+const DEFAULT_OWNER_EMAIL = "nvsharma@rediffmail.com";
 const DEFAULT_FROM_EMAIL = "Dr. Neha Sharma Portfolio <onboarding@resend.dev>";
 
-function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
+const ALLOWED_PURPOSES = new Set([
+  "Speaking invitation",
+  "Research collaboration",
+  "Editorial opportunity",
+  "Institutional partnership",
+  "Workshop or faculty development",
+  "Other professional enquiry",
+]);
 
 function escapeHtml(str: string): string {
   return str
@@ -34,11 +46,31 @@ function escapeHtml(str: string): string {
 export async function sendContactEnquiry(
   data: ContactFormData
 ): Promise<ContactActionResult> {
-  const name = data.name?.trim() || "";
-  const email = data.email?.trim() || "";
-  const organisation = data.organisation?.trim() || "";
-  const purpose = data.purpose?.trim() || "General enquiry";
-  const message = data.message?.trim() || "";
+  if (!data || typeof data !== "object") {
+    return { ok: false, error: "Invalid form submission." };
+  }
+
+  const headerStore = await headers();
+  const clientIp = clientIpFromHeaders(headerStore);
+  const rules = [
+    { key: `contact-ip:${clientIp}`, maxAttempts: 5, windowMs: 15 * 60 * 1000, lockoutMs: 15 * 60 * 1000 },
+    { key: "contact-global", maxAttempts: 30, windowMs: 15 * 60 * 1000, lockoutMs: 15 * 60 * 1000 },
+  ];
+
+  const status = checkMultiRateLimit(rules);
+  if (!status.allowed) {
+    return {
+      ok: false,
+      error: "Too many enquiries sent recently. Please try again in a few minutes.",
+    };
+  }
+
+  const name = stripHeaderBreaks(data.name, 120);
+  const email = stripHeaderBreaks(data.email, 254).toLowerCase();
+  const organisation = stripHeaderBreaks(data.organisation, 200);
+  const rawPurpose = stripHeaderBreaks(data.purpose, 100);
+  const purpose = ALLOWED_PURPOSES.has(rawPurpose) ? rawPurpose : "Other professional enquiry";
+  const message = sanitizeText(data.message, 5000, true);
 
   if (!name) {
     return { ok: false, error: "Please enter your full name." };
@@ -46,20 +78,22 @@ export async function sendContactEnquiry(
   if (!email || !isValidEmail(email)) {
     return { ok: false, error: "Please enter a valid email address." };
   }
-  if (!message) {
-    return { ok: false, error: "Please enter your message." };
+  if (!message || message.length < 5) {
+    return { ok: false, error: "Please enter a message." };
   }
 
+  const ownerEmail = process.env.RESEND_TO_EMAIL?.trim() || DEFAULT_OWNER_EMAIL;
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     console.error("[resend] RESEND_API_KEY is not configured in environment.");
     return {
       ok: false,
-      error:
-        "The email service is not yet configured with an API key. Please contact Dr. Neha Sharma directly at " +
-        OWNER_EMAIL,
+      error: "The contact form is temporarily unavailable. Please email directly instead.",
     };
   }
+
+  // Count against rate limit before calling external provider to protect quota.
+  recordMultiFailure(rules);
 
   const resend = new Resend(apiKey);
   const fromAddress = process.env.RESEND_FROM_EMAIL || DEFAULT_FROM_EMAIL;
@@ -72,7 +106,7 @@ export async function sendContactEnquiry(
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #111312; line-height: 1.6; border: 1px solid #e6e2dc; border-radius: 12px; background-color: #fffdf9;">
       <div style="border-bottom: 2px solid #f2b50c; padding-bottom: 16px; margin-bottom: 20px;">
         <h2 style="margin: 0; color: #111312; font-size: 20px;">New Portfolio Enquiry</h2>
-        <p style="margin: 4px 0 0; color: #626762; font-size: 13px;">Received via drnehasharma.in · ${sentAt}</p>
+        <p style="margin: 4px 0 0; color: #626762; font-size: 13px;">Received via drnehasharma.in · ${escapeHtml(sentAt)}</p>
       </div>
 
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
@@ -113,25 +147,27 @@ export async function sendContactEnquiry(
     </div>
   `;
 
-  const textContent = `
-New Portfolio Enquiry
-----------------------------------------
-From: ${name}
-Email: ${email}
-${organisation ? `Organisation: ${organisation}\n` : ""}Purpose: ${purpose}
-Date: ${sentAt}
-
-Message:
-${message}
-----------------------------------------
-Reply directly to this email to contact ${name} at ${email}.
-  `.trim();
+  const textContent = [
+    "New Portfolio Enquiry",
+    "----------------------------------------",
+    `From: ${name}`,
+    `Email: ${email}`,
+    organisation ? `Organisation: ${organisation}` : null,
+    `Purpose: ${purpose}`,
+    `Date: ${sentAt}`,
+    "",
+    "Message:",
+    message,
+    "----------------------------------------",
+    `Reply directly to this email to contact ${name} at ${email}.`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
 
   try {
-    // 1. Send primary notification to portfolio owner
     const sendResult = await resend.emails.send({
       from: fromAddress,
-      to: [OWNER_EMAIL],
+      to: [ownerEmail],
       replyTo: email,
       subject: `[Portfolio Enquiry] ${purpose} — ${name}`,
       text: textContent,
@@ -142,17 +178,17 @@ Reply directly to this email to contact ${name} at ${email}.
       console.error("[resend] Error sending email to owner:", sendResult.error);
       return {
         ok: false,
-        error: `Failed to send enquiry: ${sendResult.error.message}`,
+        error: "Unable to send your enquiry right now. Please try again later.",
       };
     }
 
-    // 2. Send confirmation acknowledgment to the sender (best effort)
+    // Best-effort confirmation email to the sender (never blocks success).
     try {
       await resend.emails.send({
         from: fromAddress,
         to: [email],
-        replyTo: OWNER_EMAIL,
-        subject: `Thank you for contacting Dr. Neha Sharma`,
+        replyTo: ownerEmail,
+        subject: "Thank you for contacting Dr. Neha Sharma",
         text: `Dear ${name},\n\nThank you for reaching out regarding "${purpose}". Your enquiry has been received and Dr. Neha Sharma will get back to you shortly.\n\nWarm regards,\nDr. Neha Sharma\nhttps://www.drnehasharma.in`,
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #111312; line-height: 1.6; border: 1px solid #e6e2dc; border-radius: 12px; background-color: #fffdf9;">
@@ -168,7 +204,6 @@ Reply directly to this email to contact ${name} at ${email}.
         `,
       });
     } catch (ackError) {
-      // Non-fatal: if domain is in sandbox/testing mode, sending to arbitrary user emails may be restricted
       console.warn("[resend] Confirmation email to sender could not be delivered:", ackError);
     }
 
@@ -177,10 +212,7 @@ Reply directly to this email to contact ${name} at ${email}.
     console.error("[resend] Unexpected failure:", error);
     return {
       ok: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "An unexpected error occurred while sending your message. Please try again.",
+      error: "An unexpected error occurred while sending your message. Please try again later.",
     };
   }
 }

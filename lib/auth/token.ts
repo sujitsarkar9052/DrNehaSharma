@@ -1,25 +1,43 @@
-// Stateless owner-session tokens with AES-256-GCM authenticated encryption
-// and scrypt password hashing. Pure functions (node:crypto only) so they
-// are unit-testable without Next.js.
+// Stateless owner-session tokens with AES-256-GCM authenticated encryption,
+// HKDF key derivation, password-fingerprint binding, and scrypt password hashing.
+// Pure functions (node:crypto only) so they are unit-testable without Next.js.
 import {
   createCipheriv,
   createDecipheriv,
-  createHash,
   createHmac,
+  hkdfSync,
   randomBytes,
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
+
+export const MAX_PASSWORD_LENGTH = 1024;
+export const DEFAULT_MAX_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 export interface SessionPayload {
   email: string;
   issuedAt: number;
   expiresAt: number;
   nonce: string;
+  fp: string; // HMAC fingerprint of current password so password rotation revokes sessions
 }
 
+const NONCE_RE = /^[0-9a-f]{32}$/i;
+const FP_RE = /^[0-9a-f]{64}$/i;
+const SCRYPT_SALT_RE = /^[0-9a-f]{32,}$/i;
+const SCRYPT_KEY_RE = /^[0-9a-f]{128}$/i;
+
 function deriveKey(secret: string): Buffer {
-  return createHash("sha256").update(`cms-session-key:${secret}`).digest();
+  return Buffer.from(
+    hkdfSync("sha256", Buffer.from(secret, "utf8"), Buffer.from("cms-session-salt-v2", "utf8"), Buffer.from("aes-256-gcm-session-key", "utf8"), 32)
+  );
+}
+
+/** Fingerprint of the configured admin password bound to the session secret. */
+export function passwordFingerprint(secret: string, expectedPassword: string): string {
+  return createHmac("sha256", deriveKey(secret))
+    .update(`pwd-fp:${expectedPassword}`, "utf8")
+    .digest("hex");
 }
 
 /** Timing-safe string comparison that resists length and character timing leaks. */
@@ -35,23 +53,29 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
  * Format: scrypt$<saltHex>$<derivedKeyHex>
  */
 export function hashPassword(password: string): string {
+  if (!password || password.length > MAX_PASSWORD_LENGTH) {
+    throw new Error("Invalid password length.");
+  }
   const salt = randomBytes(16).toString("hex");
   const derived = scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 });
   return `scrypt$${salt}$${derived.toString("hex")}`;
 }
 
 /**
- * Verify an entered password against expected value.
- * Supports both modern salted scrypt hashes (scrypt$...) and plaintext/HMAC secrets,
- * in constant time without leaking timing information.
+ * Verify an entered password against the expected value (salted scrypt hash
+ * recommended; legacy plaintext still supported with timing-safe comparison).
+ * Always enforces a max length guard to prevent scrypt CPU DoS.
  */
 export function verifyPassword(entered: string, expected: string): boolean {
+  if (typeof entered !== "string" || typeof expected !== "string") return false;
   if (!entered || !expected) return false;
+  if (entered.length > MAX_PASSWORD_LENGTH) return false;
 
   if (expected.startsWith("scrypt$")) {
     const parts = expected.split("$");
     if (parts.length !== 3) return false;
     const [, salt, keyHex] = parts;
+    if (!SCRYPT_SALT_RE.test(salt) || !SCRYPT_KEY_RE.test(keyHex)) return false;
     try {
       const derived = scryptSync(entered, salt, 64, { N: 16384, r: 8, p: 1 });
       const target = Buffer.from(keyHex, "hex");
@@ -61,12 +85,11 @@ export function verifyPassword(entered: string, expected: string): boolean {
     }
   }
 
-  // Legacy / plaintext password comparison: compare HMAC-SHA256 digests in timing-safe manner
   return timingSafeStringEqual(entered, expected);
 }
 
 /**
- * Encrypt session data using AES-256-GCM (authenticated encryption with associated data).
+ * Encrypt session data using AES-256-GCM (authenticated encryption with AAD).
  * Returns: v2.<ivHex>.<authTagHex>.<ciphertextHex>
  */
 export function encryptSession(secret: string, payload: SessionPayload): string {
@@ -81,18 +104,26 @@ export function encryptSession(secret: string, payload: SessionPayload): string 
 }
 
 /**
- * Decrypt an AES-256-GCM session token and verify expiration and authenticity.
+ * Decrypt and strictly validate an AES-256-GCM v2 session token.
+ * Legacy unencrypted HMAC v1 tokens are no longer accepted.
  */
 export function decryptSession(
   secret: string | undefined,
   token: string | undefined,
-  now = Date.now()
+  now = Date.now(),
+  maxTtlMs = DEFAULT_MAX_SESSION_TTL_MS
 ): SessionPayload | null {
-  if (!secret || !token || !token.startsWith("v2.")) return null;
+  if (!secret || !token || typeof token !== "string" || !token.startsWith("v2.")) return null;
+  if (token.length > 2048) return null;
   const parts = token.split(".");
   if (parts.length !== 4) return null;
   const [, ivHex, tagHex, cipherHex] = parts;
-  if (!/^[0-9a-f]{24}$/i.test(ivHex) || !/^[0-9a-f]{32}$/i.test(tagHex) || !/^[0-9a-f]+$/i.test(cipherHex)) {
+  if (
+    !/^[0-9a-f]{24}$/i.test(ivHex) ||
+    !/^[0-9a-f]{32}$/i.test(tagHex) ||
+    !/^[0-9a-f]+$/i.test(cipherHex) ||
+    cipherHex.length % 2 !== 0
+  ) {
     return null;
   }
   try {
@@ -104,60 +135,69 @@ export function decryptSession(
     decipher.setAAD(Buffer.from("cms-session-v2", "utf8"));
     decipher.setAuthTag(tag);
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-    const payload = JSON.parse(decrypted.toString("utf8")) as SessionPayload;
-    if (typeof payload.expiresAt !== "number" || payload.expiresAt <= now) {
+    const payload = JSON.parse(decrypted.toString("utf8")) as Partial<SessionPayload>;
+
+    if (
+      typeof payload.email !== "string" ||
+      payload.email.length === 0 ||
+      payload.email.length > 254 ||
+      typeof payload.issuedAt !== "number" ||
+      !Number.isFinite(payload.issuedAt) ||
+      typeof payload.expiresAt !== "number" ||
+      !Number.isFinite(payload.expiresAt) ||
+      typeof payload.nonce !== "string" ||
+      !NONCE_RE.test(payload.nonce) ||
+      typeof payload.fp !== "string" ||
+      !FP_RE.test(payload.fp)
+    ) {
       return null;
     }
-    return payload;
+
+    if (payload.issuedAt > now + 60_000) return null;
+    if (payload.expiresAt <= now) return null;
+    if (payload.expiresAt <= payload.issuedAt) return null;
+    if (payload.expiresAt - payload.issuedAt > maxTtlMs) return null;
+
+    return payload as SessionPayload;
   } catch {
     return null;
   }
 }
 
-/**
- * Create a session token. Default format uses AES-256-GCM encryption.
- */
+/** Create an encrypted, password-bound AES-256-GCM session token. */
 export function createSessionToken(
   secret: string,
   ttlMs: number,
   now = Date.now(),
-  email = "nvsharma@rediffmail.com"
+  email: string,
+  expectedPassword = ""
 ): string {
   return encryptSession(secret, {
-    email,
+    email: email.trim().toLowerCase(),
     issuedAt: now,
     expiresAt: now + ttlMs,
     nonce: randomBytes(16).toString("hex"),
+    fp: passwordFingerprint(secret, expectedPassword),
   });
 }
 
-/**
- * Verify a session token. Supports both modern AES-256-GCM tokens and legacy HMAC tokens.
- */
+/** Verify a v2 session token (optionally checking expected email and password fingerprint). */
 export function verifySessionToken(
   secret: string | undefined,
   token: string | undefined,
-  now = Date.now()
+  now = Date.now(),
+  expected?: { email?: string; password?: string; maxTtlMs?: number }
 ): boolean {
-  if (!secret || !token) return false;
-
-  // Modern AES-256-GCM token verification
-  if (token.startsWith("v2.")) {
-    return decryptSession(secret, token, now) !== null;
-  }
-
-  // Legacy HMAC token verification
-  const dot = token.indexOf(".");
-  if (dot === -1) return false;
-  const expiresAt = token.slice(0, dot);
-  const sig = token.slice(dot + 1);
-  if (!/^\d+$/.test(expiresAt) || !/^[0-9a-f]{64}$/.test(sig)) return false;
-  if (Number(expiresAt) <= now) return false;
-  const expected = createHmac("sha256", secret).update(expiresAt, "utf8").digest();
-  try {
-    const actual = Buffer.from(sig, "hex");
-    return actual.length === expected.length && timingSafeEqual(actual, expected);
-  } catch {
+  const payload = decryptSession(secret, token, now, expected?.maxTtlMs ?? DEFAULT_MAX_SESSION_TTL_MS);
+  if (!payload || !secret) return false;
+  if (expected?.email && !timingSafeStringEqual(payload.email, expected.email.trim().toLowerCase())) {
     return false;
   }
+  if (
+    expected?.password !== undefined &&
+    !timingSafeStringEqual(payload.fp, passwordFingerprint(secret, expected.password))
+  ) {
+    return false;
+  }
+  return true;
 }

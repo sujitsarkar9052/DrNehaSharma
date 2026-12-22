@@ -5,6 +5,7 @@ export type FieldType =
   | "text"
   | "textarea"
   | "url"
+  | "number"
   | "image"
   | "tags"
   | "checkbox";
@@ -73,7 +74,7 @@ export const BLOCK_SCHEMAS: Record<string, EntitySchema> = {
         name: "imageUrl",
         label: "Logo",
         type: "image",
-        help: "PNG, JPG, GIF, SVG or WebP, max 5 MB. Replaces the current logo.",
+        help: "PNG, JPG, WebP or GIF, max 5 MB. Replaces the current logo (SVG disabled for security).",
       },
       {
         name: "accent",
@@ -121,7 +122,7 @@ export const BLOCK_SCHEMAS: Record<string, EntitySchema> = {
         label: "Card style",
         type: "text",
         maxLength: 40,
-        help: "Visual style, e.g. dark wide, yellow narrow, blue narrow, wide.",
+        help: "Allowed tokens: dark, yellow, blue, wide, narrow.",
       },
     ],
   },
@@ -159,12 +160,13 @@ export const PUBLICATION_SCHEMA: EntitySchema = {
   fields: [
     { name: "category", label: "Category", type: "text", required: true, maxLength: 80 },
     { name: "citation", label: "Citation", type: "textarea", rows: 4, required: true, maxLength: 3000 },
+    { name: "year", label: "Year", type: "number", maxLength: 4, help: "Optional 4-digit year (e.g. 2026)." },
     { name: "url", label: "Link (DOI / search URL)", type: "url", ...optional(1000) },
     {
       name: "isFeatured",
       label: "Show as featured card",
       type: "checkbox",
-      help: "Featured cards appear at the top of the Research page.",
+      help: "Featured cards appear at the top of the Research page and Home selected publications.",
     },
     { name: "featureKicker", label: "Featured kicker", type: "text", ...optional(120) },
     { name: "featureBlurb", label: "Featured blurb", type: "textarea", rows: 3, ...optional(1000) },
@@ -178,7 +180,12 @@ export const PROFILE_SCHEMA: EntitySchema = {
     { name: "fullName", label: "Full name", type: "text", required: true, maxLength: 120 },
     { name: "headline", label: "Headline", type: "text", ...optional(200) },
     { name: "biography", label: "Short biography", type: "textarea", rows: 4, ...optional(2000) },
-    { name: "profileImageUrl", label: "Portrait photo", type: "image", help: "JPG/PNG/WebP, max 5 MB." },
+    {
+      name: "profileImageUrl",
+      label: "Portrait photo",
+      type: "image",
+      help: "JPG, PNG, WebP or GIF, max 5 MB. Replaces the hero and profile portrait.",
+    },
     { name: "email", label: "Email", type: "text", ...optional(200) },
     { name: "location", label: "Location", type: "text", ...optional(200) },
     { name: "websiteUrl", label: "Website URL", type: "url", ...optional(500) },
@@ -190,6 +197,46 @@ export const PROFILE_SCHEMA: EntitySchema = {
     { name: "brainUrl", label: "BRAIN URL", type: "url", ...optional(500) },
   ],
 };
+
+export const DEFAULT_PROFILE_IMAGE = "/Images/Main.png";
+
+/** Editable page-level feature images stored in `texts` with safe static defaults. */
+export const SITE_IMAGES = {
+  image_about_education: {
+    label: "Education photo",
+    defaultSrc: "/Photos/Kiran-Bedi-1-Copy.jpg",
+    defaultAlt: "Dr. Neha Sharma with academic colleagues",
+  },
+  image_about_memberships: {
+    label: "Memberships photo",
+    defaultSrc: "/Photos/WhatsApp Image 2025-02-10 at 6.10.00 PM (1).jpeg",
+    defaultAlt: "Dr. Neha Sharma at a professional community or conference event",
+  },
+  image_leadership_conference: {
+    label: "Conference ecosystems photo",
+    defaultSrc: "/Photos/DIL00824.JPG",
+    defaultAlt: "Dr. Neha Sharma at an international conference or panel discussion",
+  },
+  image_research_interests: {
+    label: "Research interests photo",
+    defaultSrc: "/Photos/4.JPG",
+    defaultAlt: "Research manuscripts and editorial work",
+  },
+  image_speaking_engagement: {
+    label: "International engagement photo",
+    defaultSrc: "/Photos/20180121_113507.jpg",
+    defaultAlt: "Speaking at a keynote, lecture, or international webinar",
+  },
+  image_recognition_designations: {
+    label: "Recognition photo",
+    defaultSrc: "/Photos/IMG_4061.JPG",
+    defaultAlt: "At a professional recognition event",
+  },
+} as const;
+
+export type SiteImageKey = keyof typeof SITE_IMAGES;
+
+export const SITE_IMAGE_KEYS = new Set<string>(Object.keys(SITE_IMAGES));
 
 /** Singleton texts editable in /edit, grouped with human labels. */
 export const TEXT_GROUPS: { label: string; keys: { key: string; label: string; multiline?: boolean }[] }[] = [

@@ -25,8 +25,9 @@ function NavDropdown({
   return (
     <div
       className={`nav-dropdown${open ? " is-open" : ""}`}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") setOpen(false);
       }}
@@ -107,7 +108,7 @@ export function SiteHeader() {
       </nav>
 
       <div className="header-actions">
-        <Link className="pill" href="/contact" onClick={closeMenu}>Get in touch</Link>
+        <Link className="pill" href="/contact" onClick={closeMenu}>Get in touch <span aria-hidden="true">↗</span></Link>
         <button
           className="nav-toggle"
           type="button"

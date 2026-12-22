@@ -1,7 +1,6 @@
-import Image from "next/image";
-
 import { FeatureRow, PageHeading, StatementBand } from "@/components/portfolio-ui";
-import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { AddButton, CanvasImage, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { SITE_IMAGES } from "@/lib/portfolio/edit-schema";
 import { textToTags } from "@/lib/portfolio/repository";
 import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
@@ -68,12 +67,21 @@ export function RecognitionPage({ data, editable, portfolioId }: { data: Portfol
         }
         media={
           <div className="portrait-frame">
-            <Image
+            <CanvasImage
+              editMode={editMode}
               className="portrait-image"
-              src="/Photos/IMG_4061.JPG"
+              src={texts.image_recognition_designations || SITE_IMAGES.image_recognition_designations.defaultSrc}
               alt={`${profile.fullName} at a professional recognition event`}
+              label={SITE_IMAGES.image_recognition_designations.label}
+              buttonLabel="Change photo"
               fill
               sizes="(max-width: 1000px) calc(100vw - 48px), 42vw"
+              target={{
+                kind: "site",
+                portfolioId: portfolioId!,
+                imageKey: "image_recognition_designations",
+                defaultSrc: SITE_IMAGES.image_recognition_designations.defaultSrc,
+              }}
             />
           </div>
         }

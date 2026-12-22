@@ -1,7 +1,6 @@
-import Image from "next/image";
-
 import { FeatureRow, PageHeading } from "@/components/portfolio-ui";
-import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { AddButton, CanvasImage, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { SITE_IMAGES } from "@/lib/portfolio/edit-schema";
 import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
 export function LeadershipPage({ data, editable, portfolioId }: { data: PortfolioData } & PageEditProps) {
@@ -87,12 +86,21 @@ export function LeadershipPage({ data, editable, portfolioId }: { data: Portfoli
         title="A conference should create relationships that continue after the event."
         media={
           <div className="portrait-frame">
-            <Image
+            <CanvasImage
+              editMode={editMode}
               className="portrait-image"
-              src="/Photos/DIL00824.JPG"
-              alt="Dr. Neha Sharma at an international conference or panel discussion"
+              src={texts.image_leadership_conference || SITE_IMAGES.image_leadership_conference.defaultSrc}
+              alt={SITE_IMAGES.image_leadership_conference.defaultAlt}
+              label={SITE_IMAGES.image_leadership_conference.label}
+              buttonLabel="Change photo"
               fill
               sizes="(max-width: 1000px) calc(100vw - 48px), 42vw"
+              target={{
+                kind: "site",
+                portfolioId: portfolioId!,
+                imageKey: "image_leadership_conference",
+                defaultSrc: SITE_IMAGES.image_leadership_conference.defaultSrc,
+              }}
             />
           </div>
         }

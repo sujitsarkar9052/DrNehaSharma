@@ -1,8 +1,8 @@
-import Image from "next/image";
 import Link from "next/link";
 
 import { FeatureRow, PageHeading } from "@/components/portfolio-ui";
-import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { AddButton, CanvasImage, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { SITE_IMAGES } from "@/lib/portfolio/edit-schema";
 import { textToTags } from "@/lib/portfolio/repository";
 import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
@@ -53,12 +53,21 @@ export function SpeakingPage({ data, editable, portfolioId }: { data: PortfolioD
         title="Knowledge travels further when it is shared generously."
         media={
           <div className="portrait-frame">
-            <Image
+            <CanvasImage
+              editMode={editMode}
               className="portrait-image"
-              src="/Photos/20180121_113507.jpg"
+              src={texts.image_speaking_engagement || SITE_IMAGES.image_speaking_engagement.defaultSrc}
               alt={`${profile.fullName} speaking at a keynote, lecture, or international webinar`}
+              label={SITE_IMAGES.image_speaking_engagement.label}
+              buttonLabel="Change photo"
               fill
               sizes="(max-width: 1000px) calc(100vw - 48px), 42vw"
+              target={{
+                kind: "site",
+                portfolioId: portfolioId!,
+                imageKey: "image_speaking_engagement",
+                defaultSrc: SITE_IMAGES.image_speaking_engagement.defaultSrc,
+              }}
             />
           </div>
         }

@@ -1,12 +1,11 @@
 "use server";
 
 // Centralized mutation layer for the YAML database. EVERY write goes through
-// here so authentication, validation, image lifecycle, and revalidation
-// behave identically.
-// UPDATE-by-id for edits (never INSERT on save); INSERT only for explicit Add.
-import { randomUUID } from "node:crypto";
-import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+// here so authentication, CSRF verification, runtime validation, image
+// sanitization/lifecycle, and revalidation behave identically.
+// All fields use canonical camelCase matching StoredBlock / StoredPublication /
+// Profile (fixing the old snake_case camelToColumn mismatch bug).
+import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -16,46 +15,124 @@ import {
   authConfigured,
   mintSession,
   requireAuth,
+  revokeCurrentSession,
 } from "@/lib/auth/session";
-import { checkRateLimit, recordFailedAttempt, resetRateLimit } from "@/lib/auth/rate-limit";
+import {
+  checkMultiRateLimit,
+  clientIpFromHeaders,
+  recordMultiFailure,
+  resetRateLimits,
+} from "@/lib/auth/rate-limit";
 import { loadDb, updateDb } from "./db";
 import type { StoredDb } from "./db";
-import { BLOCK_SCHEMAS, PROFILE_SCHEMA, PUBLICATION_SCHEMA, TEXT_GROUPS } from "./edit-schema";
-import type { FieldDef } from "./edit-schema";
+import {
+  BLOCK_SCHEMAS,
+  DEFAULT_PROFILE_IMAGE,
+  PROFILE_SCHEMA,
+  PUBLICATION_SCHEMA,
+  SITE_IMAGE_KEYS,
+  SITE_IMAGES,
+  TEXT_GROUPS,
+} from "./edit-schema";
+import type { FieldDef, SiteImageKey } from "./edit-schema";
+import { deleteMediaFile, processAndSaveUpload } from "./media";
+import {
+  isPlainKey,
+  isSafeHexColor,
+  isSafeUrl,
+  isValidEmail,
+  parsePublicationYear,
+  sanitizeAccentClasses,
+  sanitizeText,
+} from "./security";
+import { currentPortfolioSlug } from "./subdomain";
 
-export type ActionResult = { ok: true; id?: string } | { ok: false; error: string };
+export type ActionResult = { ok: true; id?: string; url?: string } | { ok: false; error: string };
 
 const fail = (error: string): ActionResult => ({ ok: false, error });
-
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const ALLOWED_IMAGE_MIME: Record<string, string> = {
-  "image/jpeg": ".jpg",
-  "image/png": ".png",
-  "image/gif": ".gif",
-  "image/webp": ".webp",
-  "image/svg+xml": ".svg",
-};
 
 type StoredPortfolio = StoredDb["portfolios"][number];
 type StoredBlock = StoredPortfolio["blocks"][number];
 type StoredPublication = StoredPortfolio["publications"][number];
 
-function isSafeUrl(value: string): boolean {
-  if (value === "") return true;
-  if (value.startsWith("/") && !value.startsWith("//")) return true;
-  if (value.startsWith("#")) return true;
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
+const KNOWN_TEXT_KEYS = new Set(TEXT_GROUPS.flatMap((g) => g.keys.map((k) => k.key)));
+const MULTILINE_TEXT_KEYS = new Set(
+  TEXT_GROUPS.flatMap((g) => g.keys.filter((k) => k.multiline).map((k) => k.key))
+);
+
+const ALLOWED_BLOCK_FIELDS = new Set<keyof StoredBlock>([
+  "kicker",
+  "title",
+  "body",
+  "linkUrl",
+  "linkLabel",
+  "accent",
+  "tags",
+]);
+
+const INLINEABLE_BLOCK_FIELDS = new Set<keyof StoredBlock>([
+  "kicker",
+  "title",
+  "body",
+  "linkUrl",
+  "linkLabel",
+  "accent",
+  "tags",
+]);
+
+const INLINEABLE_PUBLICATION_FIELDS = new Set<keyof StoredPublication>([
+  "category",
+  "citation",
+  "url",
+  "year",
+  "featureKicker",
+  "featureBlurb",
+]);
+
+const ALLOWED_PROFILE_TEXT_FIELDS = new Set<keyof StoredPortfolio["profile"]>([
+  "fullName",
+  "headline",
+  "biography",
+  "email",
+  "location",
+  "websiteUrl",
+  "linkedinUrl",
+  "orcidId",
+  "orcidUrl",
+  "acmSpeakerUrl",
+  "icdmaiUrl",
+  "brainUrl",
+]);
+
+function isNonEmptyString(value: unknown, maxLen = 200): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maxLen;
 }
 
-/** Run a mutation against one portfolio. Unknown IDs fail closed. */
-function withPortfolio<T>(portfolioId: string, work: (p: StoredPortfolio, db: StoredDb) => T): T {
+function audit(event: string, meta?: Record<string, string | number | boolean>) {
+  console.info("[cms-audit]", JSON.stringify({ ts: new Date().toISOString(), event, ...meta }));
+}
+
+function revalidateSite() {
+  revalidatePath("/", "layout");
+}
+
+function hashIdentifier(value: string): string {
+  return createHash("sha256").update(value.toLowerCase(), "utf8").digest("hex").slice(0, 24);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Verify the requested portfolioId matches the currently authorized site slug. */
+async function withAuthorizedPortfolio<T>(
+  portfolioId: string,
+  work: (p: StoredPortfolio, db: StoredDb) => T
+): Promise<T> {
+  if (!isNonEmptyString(portfolioId, 120)) throw new Error("Invalid portfolio.");
+  const slug = await currentPortfolioSlug();
   return updateDb((db) => {
-    const portfolio = db.portfolios.find((p) => p.id === portfolioId) ?? null;
+    const portfolio = db.portfolios.find((p) => p.id === portfolioId && p.slug === slug) ?? null;
     if (!portfolio) throw new Error("Portfolio not found.");
     return work(portfolio, db);
   });
@@ -73,71 +150,189 @@ function findPublication(p: StoredPortfolio, id: string): StoredPublication {
   return pub;
 }
 
-/** Sanitize one free-form value against its field definition. */
-function cleanValue(def: FieldDef, raw: unknown): string | boolean {
-  if (def.type === "checkbox") return raw === true || raw === "true" || raw === "on";
-  let value = typeof raw === "string" ? raw.trim() : "";
-  if (def.maxLength && value.length > def.maxLength) value = value.slice(0, def.maxLength);
-  return value;
+/** Locate a block belonging strictly to the authorized current portfolio. */
+async function findAuthorizedBlock(id: string): Promise<{ portfolioId: string; section: string }> {
+  if (!isNonEmptyString(id, 120)) throw new Error("Record not found.");
+  const slug = await currentPortfolioSlug();
+  const { db } = loadDb();
+  const portfolio = db.portfolios.find((p) => p.slug === slug) ?? null;
+  if (!portfolio) throw new Error("Portfolio not found.");
+  const block = portfolio.blocks.find((b) => b.id === id) ?? null;
+  if (!block) throw new Error("Record not found.");
+  return { portfolioId: portfolio.id, section: block.section };
 }
 
-function validateRequired(def: FieldDef, value: string | boolean): string | null {
-  if (def.required && (value === "" || value === false))
+/** Locate a publication belonging strictly to the authorized current portfolio. */
+async function findAuthorizedPublication(id: string): Promise<{ portfolioId: string; category: string }> {
+  if (!isNonEmptyString(id, 120)) throw new Error("Record not found.");
+  const slug = await currentPortfolioSlug();
+  const { db } = loadDb();
+  const portfolio = db.portfolios.find((p) => p.slug === slug) ?? null;
+  if (!portfolio) throw new Error("Portfolio not found.");
+  const pub = portfolio.publications.find((x) => x.id === id) ?? null;
+  if (!pub) throw new Error("Record not found.");
+  return { portfolioId: portfolio.id, category: pub.category };
+}
+
+/** Check whether an upload URL is still referenced anywhere in the entire DB. */
+function isUploadStillReferenced(db: StoredDb, url: string): boolean {
+  return db.portfolios.some(
+    (p) =>
+      p.profile.profileImageUrl === url ||
+      p.profile.bannerImageUrl === url ||
+      p.blocks.some((b) => b.imageUrl === url) ||
+      Object.entries(p.texts).some(([key, val]) => SITE_IMAGE_KEYS.has(key) && val === url)
+  );
+}
+
+/** Delete an old upload strictly AFTER the atomic DB commit succeeds. */
+function retireOldUploadAfterCommit(oldUrl: string, newUrl: string): void {
+  if (!oldUrl || oldUrl === newUrl) return;
+  if (!oldUrl.startsWith("/api/media/")) return;
+  try {
+    const { db } = loadDb();
+    if (!isUploadStillReferenced(db, oldUrl)) {
+      deleteMediaFile(oldUrl);
+    }
+  } catch {
+    // Non-fatal: keep file if DB state cannot be verified.
+  }
+}
+
+function cleanValue(def: FieldDef, raw: unknown): string | boolean {
+  if (def.type === "checkbox") return raw === true || raw === "true" || raw === "on";
+  const multiline = def.type === "textarea" || def.type === "tags";
+  return sanitizeText(raw, def.maxLength ?? 5000, multiline);
+}
+
+function validateField(
+  def: FieldDef,
+  value: string | boolean,
+  section?: string
+): string | null {
+  if (def.required && (value === "" || value === false)) {
     return `${def.label} is required.`;
-  if ((def.type === "url" || def.name.toLowerCase().includes("url")) && typeof value === "string" && value !== "" && !isSafeUrl(value))
+  }
+  if (typeof value !== "string") return null;
+
+  if (
+    (def.type === "url" || def.name.toLowerCase().includes("url")) &&
+    value !== "" &&
+    !isSafeUrl(value)
+  ) {
     return `${def.label} must be a valid http(s) URL or a site path like /research.`;
+  }
+  if (def.name === "email" && value !== "" && !isValidEmail(value)) {
+    return "Please enter a valid email address.";
+  }
+  if (def.name === "accent" && section === "affiliation" && !isSafeHexColor(value)) {
+    return "Accent colour must be a hex colour like #00629B.";
+  }
   return null;
 }
 
 function parseTags(value: string): string[] {
   return value
     .split("\n")
-    .map((line) => line.trim())
+    .map((line) => line.trim().slice(0, 160))
     .filter(Boolean)
     .slice(0, 60);
 }
 
-function revalidateSite() {
-  revalidatePath("/", "layout");
+function assignBlockField(block: StoredBlock, field: string, value: string | string[]) {
+  switch (field) {
+    case "kicker":
+      block.kicker = value as string;
+      break;
+    case "title":
+      block.title = value as string;
+      break;
+    case "body":
+      block.body = value as string;
+      break;
+    case "linkUrl":
+      block.linkUrl = value as string;
+      break;
+    case "linkLabel":
+      block.linkLabel = value as string;
+      break;
+    case "accent":
+      block.accent = value as string;
+      break;
+    case "tags":
+      block.tags = value as string[];
+      break;
+  }
 }
 
-// ------------------------------------------------------------------ images
-
-function uploadsDir(): string {
-  return join(process.cwd(), "public", "uploads");
+function assignPublicationField(
+  pub: StoredPublication,
+  field: string,
+  value: string | boolean | number | null
+) {
+  switch (field) {
+    case "category":
+      pub.category = value as string;
+      break;
+    case "citation":
+      pub.citation = value as string;
+      break;
+    case "url":
+      pub.url = value as string;
+      break;
+    case "year":
+      pub.year = value as number | null;
+      break;
+    case "isFeatured":
+      pub.isFeatured = value === true;
+      break;
+    case "featureKicker":
+      pub.featureKicker = value as string;
+      break;
+    case "featureBlurb":
+      pub.featureBlurb = value as string;
+      break;
+  }
 }
 
-async function saveUploadFile(
-  collection: string,
-  file: File
-): Promise<string> {
-  const ext = ALLOWED_IMAGE_MIME[file.type];
-  if (!ext) throw new Error("Only JPG, PNG, GIF, WebP or SVG images are allowed.");
-  if (file.size <= 0) throw new Error("Empty file.");
-  if (file.size > MAX_IMAGE_BYTES) throw new Error("Image must be under 5 MB.");
-  // Normalize extension from MIME (never trust the client filename).
-  void extname(file.name);
-  const filename = `${randomUUID()}${ext}`;
-  mkdirSync(join(uploadsDir(), collection), { recursive: true });
-  writeFileSync(join(uploadsDir(), collection, filename), Buffer.from(await file.arrayBuffer()));
-  return `/uploads/${collection}/${filename}`;
-}
-
-/** Remove the old upload after a successful replacement (best-effort, safe). */
-function retireOldUpload(db: StoredDb, oldUrl: string, newUrl: string) {
-  if (!oldUrl || oldUrl === newUrl) return;
-  if (!oldUrl.startsWith("/uploads/")) return; // seed/local asset — never touch
-  const stillUsed = db.portfolios.some(
-    (p) =>
-      p.blocks.some((b) => b.imageUrl === oldUrl) ||
-      p.profile.profileImageUrl === oldUrl ||
-      p.profile.bannerImageUrl === oldUrl
-  );
-  if (stillUsed) return;
-  try {
-    unlinkSync(join(process.cwd(), "public", oldUrl));
-  } catch {
-    // Already gone — nothing to do.
+function assignProfileField(profile: StoredPortfolio["profile"], field: string, value: string) {
+  switch (field) {
+    case "fullName":
+      profile.fullName = value;
+      break;
+    case "headline":
+      profile.headline = value;
+      break;
+    case "biography":
+      profile.biography = value;
+      break;
+    case "email":
+      profile.email = value;
+      break;
+    case "location":
+      profile.location = value;
+      break;
+    case "websiteUrl":
+      profile.websiteUrl = value;
+      break;
+    case "linkedinUrl":
+      profile.linkedinUrl = value;
+      break;
+    case "orcidId":
+      profile.orcidId = value;
+      break;
+    case "orcidUrl":
+      profile.orcidUrl = value;
+      break;
+    case "acmSpeakerUrl":
+      profile.acmSpeakerUrl = value;
+      break;
+    case "icdmaiUrl":
+      profile.icdmaiUrl = value;
+      break;
+    case "brainUrl":
+      profile.brainUrl = value;
+      break;
   }
 }
 
@@ -152,21 +347,24 @@ export async function signInAction(
   }
 
   const headerStore = await headers();
-  const clientIp =
-    headerStore.get("x-forwarded-for")?.split(",")[0].trim() ||
-    headerStore.get("x-real-ip") ||
-    "unknown-ip";
+  const clientIp = clientIpFromHeaders(headerStore);
+  const email = typeof formData.get("email") === "string" ? (formData.get("email") as string).trim() : "";
+  const password = typeof formData.get("password") === "string" ? (formData.get("password") as string) : "";
 
-  const email = String(formData.get("email") ?? "").trim();
-  const password = String(formData.get("password") ?? "");
-
-  if (!email || !password) {
+  if (!email || !password || email.length > 254 || password.length > 1024) {
     return { ok: false, error: "Email and password are required." };
   }
 
-  const rateLimitKey = `${clientIp}:${email.toLowerCase()}`;
-  const rateStatus = checkRateLimit(rateLimitKey);
+  const emailHash = hashIdentifier(email);
+  const rules = [
+    { key: `login-ip:${clientIp}`, maxAttempts: 10, windowMs: 15 * 60 * 1000, lockoutMs: 15 * 60 * 1000 },
+    { key: `login-email:${emailHash}`, maxAttempts: 10, windowMs: 15 * 60 * 1000, lockoutMs: 15 * 60 * 1000 },
+    { key: `login-pair:${clientIp}:${emailHash}`, maxAttempts: 5, windowMs: 15 * 60 * 1000, lockoutMs: 15 * 60 * 1000 },
+  ];
+
+  const rateStatus = checkMultiRateLimit(rules);
   if (!rateStatus.allowed) {
+    audit("login_rate_limited", { ip: clientIp, emailHash });
     return {
       ok: false,
       error: `Too many failed login attempts. Please wait ${rateStatus.retryAfterSeconds ?? 900} seconds before trying again.`,
@@ -175,106 +373,233 @@ export async function signInAction(
 
   try {
     const session = mintSession(password, email);
-    resetRateLimit(rateLimitKey);
+    resetRateLimits(rules.map((r) => r.key));
     const store = await cookies();
     store.set(SESSION_COOKIE, session.value, {
       ...SESSION_COOKIE_OPTIONS,
       maxAge: session.maxAge,
     });
+    audit("login_success", { ip: clientIp });
   } catch {
-    const failure = recordFailedAttempt(rateLimitKey);
+    const failure = recordMultiFailure(rules);
+    audit("login_failure", { ip: clientIp, emailHash, locked: !failure.allowed });
+    // Small jittered delay slows online brute-force guessing.
+    await sleep(300 + Math.floor(Math.random() * 150));
     if (!failure.allowed) {
       return {
         ok: false,
         error: `Too many failed login attempts. Temporarily locked for ${failure.retryAfterSeconds ?? 900} seconds.`,
       };
     }
-    const remainingNotice =
-      failure.remainingAttempts <= 2
-        ? ` (${failure.remainingAttempts} attempts remaining)`
-        : "";
-    return {
-      ok: false,
-      error: `Invalid email or password.${remainingNotice}`,
-    };
+    return { ok: false, error: "Invalid email or password." };
   }
 
-  redirect("/edit");
+  redirect("/edit2490");
 }
 
 export async function signOutAction() {
+  try {
+    await revokeCurrentSession();
+    audit("logout");
+  } catch {
+    // Always clear cookie even if session lookup fails.
+  }
   const store = await cookies();
-  store.delete(SESSION_COOKIE);
-  redirect("/edit");
+  store.set(SESSION_COOKIE, "", {
+    ...SESSION_COOKIE_OPTIONS,
+    maxAge: 0,
+  });
+  redirect("/edit2490");
 }
 
 // ------------------------------------------------------------------ profile
-
-const PROFILE_FIELDS = PROFILE_SCHEMA.fields.map((f) => f.name);
 
 export async function saveProfileAction(input: {
   portfolioId: string;
   values: Record<string, string>;
   profileImage?: File | null;
-  bannerImage?: File | null;
 }): Promise<ActionResult> {
   try {
     await requireAuth();
-    const values: Record<string, string> = {};
+    if (!input || typeof input !== "object" || !input.values || typeof input.values !== "object") {
+      return fail("Invalid profile submission.");
+    }
+
+    const sanitized: Record<string, string> = Object.create(null);
     for (const def of PROFILE_SCHEMA.fields) {
       if (def.type === "image") continue;
+      if (!ALLOWED_PROFILE_TEXT_FIELDS.has(def.name as keyof StoredPortfolio["profile"])) continue;
       const value = cleanValue(def, input.values[def.name]);
-      const problem = validateRequired(def, value);
+      const problem = validateField(def, value);
       if (problem) return fail(problem);
-      values[def.name] = value as string;
+      sanitized[def.name] = value as string;
     }
-    for (const key of Object.keys(input.values)) {
-      if (!PROFILE_FIELDS.includes(key)) delete values[key];
-    }
-    let newProfileImage: string | null = null;
-    let newBanner: string | null = null;
-    if (input.profileImage && input.profileImage.size > 0) {
-      newProfileImage = await saveUploadFile("profile", input.profileImage);
-    }
-    if (input.bannerImage && input.bannerImage.size > 0) {
-      newBanner = await saveUploadFile("profile", input.bannerImage);
-    }
-    if (newProfileImage) values.profileImageUrl = newProfileImage;
-    if (newBanner) values.bannerImageUrl = newBanner;
 
-    // Capture replaced URLs so the old files can be retired after the update.
+    let newProfileImageUrl: string | null = null;
+    if (input.profileImage && input.profileImage.size > 0) {
+      try {
+        const saved = await processAndSaveUpload("profile", input.profileImage);
+        newProfileImageUrl = saved.url;
+        audit("upload_profile_image", { bytes: saved.bytes });
+      } catch (err) {
+        audit("upload_rejected", { target: "profile" });
+        throw err;
+      }
+    }
+
     let oldProfileImage = "";
-    let oldBanner = "";
     let profileId = "";
     try {
-      updateDb((db) => {
-        const portfolio = db.portfolios.find((x) => x.id === input.portfolioId) ?? null;
-        if (!portfolio) throw new Error("Portfolio not found.");
-        oldProfileImage = portfolio.profile.profileImageUrl;
-        oldBanner = portfolio.profile.bannerImageUrl;
-        Object.assign(portfolio.profile, values);
+      await withAuthorizedPortfolio(input.portfolioId, (portfolio) => {
+        for (const [key, val] of Object.entries(sanitized)) {
+          if (isPlainKey(key)) assignProfileField(portfolio.profile, key, val);
+        }
+        if (newProfileImageUrl) {
+          oldProfileImage = portfolio.profile.profileImageUrl;
+          portfolio.profile.profileImageUrl = newProfileImageUrl;
+        }
         profileId = portfolio.profile.id;
       });
     } catch (error) {
-      removeUpload(newProfileImage);
-      removeUpload(newBanner);
+      deleteMediaFile(newProfileImageUrl);
       throw error;
     }
-    // Retire replaced uploads (best-effort; keeps referenced files).
-    updateDb((db) => {
-      if (newProfileImage) retireOldUpload(db, oldProfileImage, newProfileImage);
-      if (newBanner) retireOldUpload(db, oldBanner, newBanner);
-    });
+
+    if (newProfileImageUrl) {
+      retireOldUploadAfterCommit(oldProfileImage, newProfileImageUrl);
+    }
     revalidateSite();
-    return { ok: true, id: profileId };
+    return { ok: true, id: profileId, url: newProfileImageUrl ?? undefined };
   } catch (error) {
     return fail(error instanceof Error ? error.message : "Save failed.");
   }
 }
 
-// -------------------------------------------------------------------- texts
+export async function saveProfileImageAction(input: {
+  portfolioId: string;
+  image: File | null;
+}): Promise<ActionResult> {
+  try {
+    await requireAuth();
+    if (!input?.image || !(input.image instanceof File) || input.image.size <= 0) {
+      return fail("Please choose an image file.");
+    }
+    let savedUrl = "";
+    try {
+      const saved = await processAndSaveUpload("profile", input.image);
+      savedUrl = saved.url;
+      audit("upload_profile_image", { bytes: saved.bytes });
+    } catch (err) {
+      audit("upload_rejected", { target: "profile_direct" });
+      throw err;
+    }
 
-const KNOWN_TEXT_KEYS = new Set(TEXT_GROUPS.flatMap((g) => g.keys.map((k) => k.key)));
+    let oldUrl = "";
+    try {
+      await withAuthorizedPortfolio(input.portfolioId, (portfolio) => {
+        oldUrl = portfolio.profile.profileImageUrl;
+        portfolio.profile.profileImageUrl = savedUrl;
+      });
+    } catch (error) {
+      deleteMediaFile(savedUrl);
+      throw error;
+    }
+
+    retireOldUploadAfterCommit(oldUrl, savedUrl);
+    revalidateSite();
+    return { ok: true, url: savedUrl };
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Image upload failed.");
+  }
+}
+
+export async function resetProfileImageAction(input: {
+  portfolioId: string;
+}): Promise<ActionResult> {
+  try {
+    await requireAuth();
+    let oldUrl = "";
+    await withAuthorizedPortfolio(input.portfolioId, (portfolio) => {
+      oldUrl = portfolio.profile.profileImageUrl;
+      portfolio.profile.profileImageUrl = DEFAULT_PROFILE_IMAGE;
+    });
+    retireOldUploadAfterCommit(oldUrl, DEFAULT_PROFILE_IMAGE);
+    revalidateSite();
+    return { ok: true, url: DEFAULT_PROFILE_IMAGE };
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Reset failed.");
+  }
+}
+
+// --------------------------------------------------------------- site images
+
+export async function saveSiteImageAction(input: {
+  portfolioId: string;
+  imageKey: string;
+  image: File | null;
+}): Promise<ActionResult> {
+  try {
+    await requireAuth();
+    if (!isNonEmptyString(input?.imageKey, 80) || !SITE_IMAGE_KEYS.has(input.imageKey)) {
+      return fail("Unknown image slot.");
+    }
+    if (!input?.image || !(input.image instanceof File) || input.image.size <= 0) {
+      return fail("Please choose an image file.");
+    }
+
+    let savedUrl = "";
+    try {
+      const saved = await processAndSaveUpload("site", input.image);
+      savedUrl = saved.url;
+      audit("upload_site_image", { slot: input.imageKey, bytes: saved.bytes });
+    } catch (err) {
+      audit("upload_rejected", { target: input.imageKey });
+      throw err;
+    }
+
+    let oldUrl = "";
+    try {
+      await withAuthorizedPortfolio(input.portfolioId, (portfolio) => {
+        oldUrl = portfolio.texts[input.imageKey] ?? "";
+        portfolio.texts[input.imageKey] = savedUrl;
+      });
+    } catch (error) {
+      deleteMediaFile(savedUrl);
+      throw error;
+    }
+
+    retireOldUploadAfterCommit(oldUrl, savedUrl);
+    revalidateSite();
+    return { ok: true, url: savedUrl };
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Image upload failed.");
+  }
+}
+
+export async function resetSiteImageAction(input: {
+  portfolioId: string;
+  imageKey: string;
+}): Promise<ActionResult> {
+  try {
+    await requireAuth();
+    if (!isNonEmptyString(input?.imageKey, 80) || !SITE_IMAGE_KEYS.has(input.imageKey)) {
+      return fail("Unknown image slot.");
+    }
+    const defaultSrc = SITE_IMAGES[input.imageKey as SiteImageKey].defaultSrc;
+    let oldUrl = "";
+    await withAuthorizedPortfolio(input.portfolioId, (portfolio) => {
+      oldUrl = portfolio.texts[input.imageKey] ?? "";
+      delete portfolio.texts[input.imageKey];
+    });
+    retireOldUploadAfterCommit(oldUrl, defaultSrc);
+    revalidateSite();
+    return { ok: true, url: defaultSrc };
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Reset failed.");
+  }
+}
+
+// -------------------------------------------------------------------- texts
 
 export async function saveTextAction(input: {
   portfolioId: string;
@@ -283,9 +608,15 @@ export async function saveTextAction(input: {
 }): Promise<ActionResult> {
   try {
     await requireAuth();
-    if (!KNOWN_TEXT_KEYS.has(input.textKey)) return fail("Unknown text field.");
-    const value = input.value.trim().slice(0, 8000);
-    withPortfolio(input.portfolioId, (p) => {
+    if (!input || !isNonEmptyString(input.textKey, 80) || !KNOWN_TEXT_KEYS.has(input.textKey)) {
+      return fail("Unknown text field.");
+    }
+    if (SITE_IMAGE_KEYS.has(input.textKey)) {
+      return fail("Use the image uploader to change site photos.");
+    }
+    if (typeof input.value !== "string") return fail("Invalid text value.");
+    const value = sanitizeText(input.value, 8000, MULTILINE_TEXT_KEYS.has(input.textKey));
+    await withAuthorizedPortfolio(input.portfolioId, (p) => {
       p.texts[input.textKey] = value;
     });
     revalidateSite();
@@ -297,92 +628,106 @@ export async function saveTextAction(input: {
 
 // -------------------------------------------------------------------- blocks
 
-const BLOCK_COLUMNS = ["kicker", "title", "body", "image_url", "link_url", "link_label", "accent"] as const;
-
-function camelToColumn(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-}
-
-/** Remove a freshly uploaded file (rollback when the DB update fails). */
-function removeUpload(url: string | null) {
-  if (!url || !url.startsWith("/uploads/")) return;
-  try {
-    unlinkSync(join(process.cwd(), "public", url));
-  } catch {
-    // Already gone — nothing to do.
-  }
-}
-
 export async function saveBlockAction(input: {
   id: string | null;
   portfolioId: string;
   section: string;
   values: Record<string, string | boolean>;
   image?: File | null;
+  removeImage?: boolean;
 }): Promise<ActionResult> {
   try {
     await requireAuth();
+    if (!input || typeof input !== "object" || !isPlainKey(input.section)) {
+      return fail("Unknown section.");
+    }
     const schema = BLOCK_SCHEMAS[input.section];
     if (!schema) return fail("Unknown section.");
+    if (!input.values || typeof input.values !== "object") return fail("Invalid values.");
 
-    const columns: Record<string, string | string[]> = {};
+    const sanitized: Record<string, string | string[]> = Object.create(null);
     for (const def of schema.fields) {
-      if (def.type === "image") continue; // handled via upload below
-      const value = cleanValue(def, input.values[def.name]);
-      const problem = validateRequired(def, value);
+      if (def.type === "image") continue;
+      if (!ALLOWED_BLOCK_FIELDS.has(def.name as keyof StoredBlock)) continue;
+      const raw = cleanValue(def, input.values[def.name]);
+      const problem = validateField(def, raw, input.section);
       if (problem) return fail(problem);
-      if (def.type === "tags") columns.tags = parseTags(value as string);
-      else if ((BLOCK_COLUMNS as readonly string[]).includes(camelToColumn(def.name)))
-        columns[camelToColumn(def.name)] = value as string;
+      if (def.type === "tags") {
+        sanitized.tags = parseTags(raw as string);
+      } else if (def.name === "accent" && input.section === "contribution") {
+        sanitized.accent = sanitizeAccentClasses(raw as string);
+      } else {
+        sanitized[def.name] = raw as string;
+      }
     }
 
     const hasImageField = schema.fields.some((f) => f.type === "image");
     let uploadedUrl: string | null = null;
     if (hasImageField && input.image && input.image.size > 0) {
-      uploadedUrl = await saveUploadFile(input.section, input.image);
-      columns.image_url = uploadedUrl;
+      const collection = input.section === "affiliation" ? "affiliation" : "site";
+      try {
+        const saved = await processAndSaveUpload(collection, input.image);
+        uploadedUrl = saved.url;
+        audit("upload_block_image", { section: input.section, bytes: saved.bytes });
+      } catch (err) {
+        audit("upload_rejected", { target: input.section });
+        throw err;
+      }
     }
 
     try {
       if (input.id) {
-        // UPDATE the existing record — id is preserved, never duplicated.
         let oldImage = "";
-        withPortfolio(input.portfolioId, (p, db) => {
+        await withAuthorizedPortfolio(input.portfolioId, (p) => {
           const block = findBlock(p, input.id as string);
-          oldImage = block.imageUrl;
-          Object.assign(block, columns);
-          if (uploadedUrl) retireOldUpload(db, oldImage, uploadedUrl);
+          if (block.section !== input.section) throw new Error("Section mismatch.");
+          for (const [key, val] of Object.entries(sanitized)) {
+            assignBlockField(block, key, val);
+          }
+          if (uploadedUrl) {
+            oldImage = block.imageUrl;
+            block.imageUrl = uploadedUrl;
+          } else if (hasImageField && input.removeImage === true) {
+            oldImage = block.imageUrl;
+            block.imageUrl = "";
+          }
         });
+        if (oldImage) {
+          retireOldUploadAfterCommit(oldImage, uploadedUrl ?? "");
+        }
         revalidateSite();
-        return { ok: true, id: input.id };
+        return { ok: true, id: input.id, url: uploadedUrl ?? undefined };
       }
-      // INSERT — only for an explicit Add.
+
       let createdId = "";
-      withPortfolio(input.portfolioId, (p) => {
+      await withAuthorizedPortfolio(input.portfolioId, (p) => {
         const max = p.blocks
           .filter((b) => b.section === input.section)
           .reduce((m, b) => Math.max(m, b.sortOrder), -1);
         createdId = randomUUID();
-        p.blocks.push({
+        const block: StoredBlock = {
           id: createdId,
           section: input.section,
           kicker: "",
           title: "",
           body: "",
-          imageUrl: "",
+          imageUrl: uploadedUrl ?? "",
           linkUrl: "",
           linkLabel: "",
           tags: [],
           accent: "",
           sortOrder: max + 1,
           isVisible: true,
-          ...(columns as Partial<StoredBlock>),
-        });
+        };
+        for (const [key, val] of Object.entries(sanitized)) {
+          assignBlockField(block, key, val);
+        }
+        p.blocks.push(block);
       });
       revalidateSite();
-      return { ok: true, id: createdId };
+      return { ok: true, id: createdId, url: uploadedUrl ?? undefined };
     } catch (error) {
-      removeUpload(uploadedUrl);
+      deleteMediaFile(uploadedUrl);
       throw error;
     }
   } catch (error) {
@@ -390,32 +735,64 @@ export async function saveBlockAction(input: {
   }
 }
 
-/** Locate any block by id across portfolios (fail-closed on unknown ids). */
-function findAnyBlock(id: string): { p: StoredPortfolio; block: StoredBlock } {
-  const { db } = loadDb();
-  for (const p of db.portfolios) {
-    const block = p.blocks.find((b) => b.id === id) ?? null;
-    if (block) return { p, block };
+export async function saveBlockImageAction(input: {
+  id: string;
+  portfolioId: string;
+  image: File | null;
+}): Promise<ActionResult> {
+  try {
+    await requireAuth();
+    if (!isNonEmptyString(input?.id, 120)) return fail("Record not found.");
+    if (!input?.image || !(input.image instanceof File) || input.image.size <= 0) {
+      return fail("Please choose an image file.");
+    }
+    const { section } = await findAuthorizedBlock(input.id);
+    const schema = BLOCK_SCHEMAS[section];
+    if (!schema?.fields.some((f) => f.type === "image")) {
+      return fail("This item does not support an image.");
+    }
+    const collection = section === "affiliation" ? "affiliation" : "site";
+    let savedUrl = "";
+    try {
+      const saved = await processAndSaveUpload(collection, input.image);
+      savedUrl = saved.url;
+      audit("upload_block_image", { section, bytes: saved.bytes });
+    } catch (err) {
+      audit("upload_rejected", { target: section });
+      throw err;
+    }
+
+    let oldImage = "";
+    try {
+      await withAuthorizedPortfolio(input.portfolioId, (p) => {
+        const block = findBlock(p, input.id);
+        oldImage = block.imageUrl;
+        block.imageUrl = savedUrl;
+      });
+    } catch (error) {
+      deleteMediaFile(savedUrl);
+      throw error;
+    }
+    retireOldUploadAfterCommit(oldImage, savedUrl);
+    revalidateSite();
+    return { ok: true, id: input.id, url: savedUrl };
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Image upload failed.");
   }
-  throw new Error("Record not found.");
 }
 
 export async function deleteBlockAction(id: string): Promise<ActionResult> {
   try {
     await requireAuth();
-    const { p } = findAnyBlock(id);
+    const { portfolioId } = await findAuthorizedBlock(id);
     let removedImage = "";
-    updateDb((db) => {
-      const portfolio = db.portfolios.find((x) => x.id === p.id) ?? null;
-      if (!portfolio) throw new Error("Record not found.");
+    await withAuthorizedPortfolio(portfolioId, (portfolio) => {
       const index = portfolio.blocks.findIndex((b) => b.id === id);
       if (index === -1) throw new Error("Record not found.");
       removedImage = portfolio.blocks[index].imageUrl;
       portfolio.blocks.splice(index, 1);
     });
-    updateDb((db) => {
-      if (removedImage) retireOldUpload(db, removedImage, "");
-    });
+    if (removedImage) retireOldUploadAfterCommit(removedImage, "");
     revalidateSite();
     return { ok: true };
   } catch (error) {
@@ -426,7 +803,9 @@ export async function deleteBlockAction(id: string): Promise<ActionResult> {
 export async function setBlockVisibilityAction(id: string, visible: boolean): Promise<ActionResult> {
   try {
     await requireAuth();
-    withPortfolio(findAnyBlock(id).p.id, (p) => {
+    if (typeof visible !== "boolean") return fail("Invalid visibility value.");
+    const { portfolioId } = await findAuthorizedBlock(id);
+    await withAuthorizedPortfolio(portfolioId, (p) => {
       findBlock(p, id).isVisible = visible;
     });
     revalidateSite();
@@ -439,19 +818,21 @@ export async function setBlockVisibilityAction(id: string, visible: boolean): Pr
 export async function moveBlockAction(id: string, direction: "up" | "down"): Promise<ActionResult> {
   try {
     await requireAuth();
-    const { p, block } = findAnyBlock(id);
-    withPortfolio(p.id, (portfolio) => {
+    if (direction !== "up" && direction !== "down") return fail("Invalid move direction.");
+    const { portfolioId, section } = await findAuthorizedBlock(id);
+    await withAuthorizedPortfolio(portfolioId, (portfolio) => {
       const siblings = portfolio.blocks
-        .filter((b) => b.section === block.section)
+        .filter((b) => b.section === section)
         .sort((a, b) => a.sortOrder - b.sortOrder);
       const index = siblings.findIndex((b) => b.id === id);
       const swapWith = direction === "up" ? index - 1 : index + 1;
       if (index === -1 || swapWith < 0 || swapWith >= siblings.length) return;
-      const a = siblings[index];
-      const b = siblings[swapWith];
-      const tmp = a.sortOrder;
-      a.sortOrder = b.sortOrder;
-      b.sortOrder = tmp;
+      const [moved] = siblings.splice(index, 1);
+      siblings.splice(swapWith, 0, moved);
+      // Re-index cleanly so duplicate sortOrder values never block reordering.
+      siblings.forEach((item, idx) => {
+        item.sortOrder = idx;
+      });
     });
     revalidateSite();
     return { ok: true };
@@ -469,27 +850,43 @@ export async function savePublicationAction(input: {
 }): Promise<ActionResult> {
   try {
     await requireAuth();
-    const columns: Record<string, string | boolean> = {};
-    for (const def of PUBLICATION_SCHEMA.fields) {
-      const value = cleanValue(def, input.values[def.name]);
-      const problem = validateRequired(def, value);
-      if (problem) return fail(problem);
-      columns[camelToColumn(def.name)] = def.type === "checkbox" ? value === true : (value as string);
+    if (!input || typeof input !== "object" || !input.values || typeof input.values !== "object") {
+      return fail("Invalid publication submission.");
     }
+
+    const sanitized: Record<string, string | boolean | number | null> = Object.create(null);
+    for (const def of PUBLICATION_SCHEMA.fields) {
+      if (def.name === "year") {
+        const parsedYear = parsePublicationYear(input.values.year);
+        if (!parsedYear.ok) return fail(parsedYear.error);
+        sanitized.year = parsedYear.value;
+        continue;
+      }
+      const value = cleanValue(def, input.values[def.name]);
+      const problem = validateField(def, value);
+      if (problem) return fail(problem);
+      sanitized[def.name] = def.type === "checkbox" ? value === true : (value as string);
+    }
+
     if (input.id) {
-      withPortfolio(input.portfolioId, (p) => {
-        Object.assign(findPublication(p, input.id as string), columns);
+      await withAuthorizedPortfolio(input.portfolioId, (p) => {
+        const pub = findPublication(p, input.id as string);
+        for (const [key, val] of Object.entries(sanitized)) {
+          assignPublicationField(pub, key, val);
+        }
       });
       revalidateSite();
       return { ok: true, id: input.id };
     }
+
     let createdId = "";
-    withPortfolio(input.portfolioId, (p) => {
+    await withAuthorizedPortfolio(input.portfolioId, (p) => {
+      const category = String(sanitized.category ?? "");
       const max = p.publications
-        .filter((x) => x.category === (columns.category as string))
+        .filter((x) => x.category === category)
         .reduce((m, x) => Math.max(m, x.sortOrder), -1);
       createdId = randomUUID();
-      p.publications.push({
+      const pub: StoredPublication = {
         id: createdId,
         category: "",
         citation: "",
@@ -500,8 +897,11 @@ export async function savePublicationAction(input: {
         featureBlurb: "",
         sortOrder: max + 1,
         isVisible: true,
-        ...(columns as unknown as Partial<StoredPublication>),
-      });
+      };
+      for (const [key, val] of Object.entries(sanitized)) {
+        assignPublicationField(pub, key, val);
+      }
+      p.publications.push(pub);
     });
     revalidateSite();
     return { ok: true, id: createdId };
@@ -510,21 +910,11 @@ export async function savePublicationAction(input: {
   }
 }
 
-/** Locate any publication by id across portfolios (fail-closed). */
-function findAnyPublication(id: string): { p: StoredPortfolio; pub: StoredPublication } {
-  const { db } = loadDb();
-  for (const p of db.portfolios) {
-    const pub = p.publications.find((x) => x.id === id) ?? null;
-    if (pub) return { p, pub };
-  }
-  throw new Error("Record not found.");
-}
-
 export async function deletePublicationAction(id: string): Promise<ActionResult> {
   try {
     await requireAuth();
-    const { p } = findAnyPublication(id);
-    withPortfolio(p.id, (portfolio) => {
+    const { portfolioId } = await findAuthorizedPublication(id);
+    await withAuthorizedPortfolio(portfolioId, (portfolio) => {
       const index = portfolio.publications.findIndex((x) => x.id === id);
       if (index === -1) throw new Error("Record not found.");
       portfolio.publications.splice(index, 1);
@@ -542,7 +932,9 @@ export async function setPublicationVisibilityAction(
 ): Promise<ActionResult> {
   try {
     await requireAuth();
-    withPortfolio(findAnyPublication(id).p.id, (p) => {
+    if (typeof visible !== "boolean") return fail("Invalid visibility value.");
+    const { portfolioId } = await findAuthorizedPublication(id);
+    await withAuthorizedPortfolio(portfolioId, (p) => {
       findPublication(p, id).isVisible = visible;
     });
     revalidateSite();
@@ -558,19 +950,20 @@ export async function movePublicationAction(
 ): Promise<ActionResult> {
   try {
     await requireAuth();
-    const { p, pub } = findAnyPublication(id);
-    withPortfolio(p.id, (portfolio) => {
+    if (direction !== "up" && direction !== "down") return fail("Invalid move direction.");
+    const { portfolioId, category } = await findAuthorizedPublication(id);
+    await withAuthorizedPortfolio(portfolioId, (portfolio) => {
       const siblings = portfolio.publications
-        .filter((x) => x.category === pub.category)
+        .filter((x) => x.category === category)
         .sort((a, b) => a.sortOrder - b.sortOrder);
       const index = siblings.findIndex((x) => x.id === id);
       const swapWith = direction === "up" ? index - 1 : index + 1;
       if (index === -1 || swapWith < 0 || swapWith >= siblings.length) return;
-      const a = siblings[index];
-      const b = siblings[swapWith];
-      const tmp = a.sortOrder;
-      a.sortOrder = b.sortOrder;
-      b.sortOrder = tmp;
+      const [moved] = siblings.splice(index, 1);
+      siblings.splice(swapWith, 0, moved);
+      siblings.forEach((item, idx) => {
+        item.sortOrder = idx;
+      });
     });
     revalidateSite();
     return { ok: true };
@@ -580,21 +973,6 @@ export async function movePublicationAction(
 }
 
 // ------------------------------------------------------- canvas field edits
-// Single-field UPDATEs powering direct canvas editing (click the text, type,
-// blur to save). Same validation as the modal path; the record id is
-// preserved and nothing else in the file changes.
-
-const INLINEABLE_COLUMN = new Set(["kicker", "title", "body", "link_url", "link_label", "accent"]);
-
-function resolveBlockField(section: string, field: string): FieldDef {
-  const schema = BLOCK_SCHEMAS[section];
-  const def = schema?.fields.find((f) => f.name === field) ?? null;
-  if (!def || def.type === "image") throw new Error("This field cannot be edited inline.");
-  const column = def.type === "tags" ? "tags" : camelToColumn(def.name);
-  if (!INLINEABLE_COLUMN.has(column) && column !== "tags")
-    throw new Error("This field cannot be edited inline.");
-  return def;
-}
 
 export async function saveBlockFieldAction(input: {
   id: string;
@@ -603,16 +981,26 @@ export async function saveBlockFieldAction(input: {
 }): Promise<ActionResult> {
   try {
     await requireAuth();
-    const { p } = findAnyBlock(input.id);
-    const live = p.blocks.find((b) => b.id === input.id);
-    const def = resolveBlockField(live?.section ?? "", input.field);
-    const value = cleanValue(def, input.value);
-    const problem = validateRequired(def, value);
+    if (!input || !isPlainKey(input.field) || !INLINEABLE_BLOCK_FIELDS.has(input.field as keyof StoredBlock)) {
+      return fail("This field cannot be edited inline.");
+    }
+    const { portfolioId, section } = await findAuthorizedBlock(input.id);
+    const schema = BLOCK_SCHEMAS[section];
+    const def = schema?.fields.find((f) => f.name === input.field) ?? null;
+    if (!def || def.type === "image") return fail("This field cannot be edited inline.");
+
+    const raw = cleanValue(def, input.value);
+    const problem = validateField(def, raw, section);
     if (problem) return fail(problem);
-    withPortfolio(p.id, (portfolio) => {
+
+    await withAuthorizedPortfolio(portfolioId, (portfolio) => {
       const block = findBlock(portfolio, input.id);
-      if (def.type === "tags") block.tags = parseTags(value as string);
-      else (block as unknown as Record<string, string>)[camelToColumn(def.name)] = value as string;
+      if (def.type === "tags") assignBlockField(block, "tags", parseTags(raw as string));
+      else if (def.name === "accent" && section === "contribution") {
+        assignBlockField(block, "accent", sanitizeAccentClasses(raw as string));
+      } else {
+        assignBlockField(block, def.name, raw as string);
+      }
     });
     revalidateSite();
     return { ok: true, id: input.id };
@@ -621,14 +1009,6 @@ export async function saveBlockFieldAction(input: {
   }
 }
 
-const INLINEABLE_PUBLICATION = new Set([
-  "category",
-  "citation",
-  "url",
-  "feature_kicker",
-  "feature_blurb",
-]);
-
 export async function savePublicationFieldAction(input: {
   id: string;
   field: string;
@@ -636,17 +1016,33 @@ export async function savePublicationFieldAction(input: {
 }): Promise<ActionResult> {
   try {
     await requireAuth();
+    if (
+      !input ||
+      !isPlainKey(input.field) ||
+      !INLINEABLE_PUBLICATION_FIELDS.has(input.field as keyof StoredPublication)
+    ) {
+      return fail("This field cannot be edited inline.");
+    }
     const def = PUBLICATION_SCHEMA.fields.find((f) => f.name === input.field) ?? null;
-    if (!def || def.type === "checkbox") throw new Error("This field cannot be edited inline.");
-    const column = camelToColumn(def.name);
-    if (!INLINEABLE_PUBLICATION.has(column)) throw new Error("This field cannot be edited inline.");
+    if (!def || def.type === "checkbox") return fail("This field cannot be edited inline.");
+
+    const { portfolioId } = await findAuthorizedPublication(input.id);
+    if (def.name === "year") {
+      const parsedYear = parsePublicationYear(input.value);
+      if (!parsedYear.ok) return fail(parsedYear.error);
+      await withAuthorizedPortfolio(portfolioId, (portfolio) => {
+        assignPublicationField(findPublication(portfolio, input.id), "year", parsedYear.value);
+      });
+      revalidateSite();
+      return { ok: true, id: input.id };
+    }
+
     const value = cleanValue(def, input.value);
-    const problem = validateRequired(def, value);
+    const problem = validateField(def, value);
     if (problem) return fail(problem);
-    const { p } = findAnyPublication(input.id);
-    withPortfolio(p.id, (portfolio) => {
-      const pub = findPublication(portfolio, input.id);
-      (pub as unknown as Record<string, string>)[column] = value as string;
+
+    await withAuthorizedPortfolio(portfolioId, (portfolio) => {
+      assignPublicationField(findPublication(portfolio, input.id), def.name, value as string);
     });
     revalidateSite();
     return { ok: true, id: input.id };
@@ -662,14 +1058,23 @@ export async function saveProfileFieldAction(input: {
 }): Promise<ActionResult> {
   try {
     await requireAuth();
+    if (
+      !input ||
+      !isPlainKey(input.field) ||
+      !ALLOWED_PROFILE_TEXT_FIELDS.has(input.field as keyof StoredPortfolio["profile"])
+    ) {
+      return fail("This field cannot be edited inline.");
+    }
     const def = PROFILE_SCHEMA.fields.find((f) => f.name === input.field) ?? null;
-    if (!def || def.type === "image") throw new Error("This field cannot be edited inline.");
+    if (!def || def.type === "image") return fail("This field cannot be edited inline.");
+
     const value = cleanValue(def, input.value);
-    const problem = validateRequired(def, value);
+    const problem = validateField(def, value);
     if (problem) return fail(problem);
+
     let profileId = "";
-    withPortfolio(input.portfolioId, (portfolio) => {
-      (portfolio.profile as unknown as Record<string, string>)[def.name] = value as string;
+    await withAuthorizedPortfolio(input.portfolioId, (portfolio) => {
+      assignProfileField(portfolio.profile, def.name, value as string);
       profileId = portfolio.profile.id;
     });
     revalidateSite();

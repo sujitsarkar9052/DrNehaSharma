@@ -57,13 +57,13 @@ export const seedProfile = {
 };
 
 export const seedTexts: Record<string, string> = {
-  hero_eyebrow: "Artificial intelligence · Data science · Research leadership",
-  hero_title_a: "Building",
-  hero_title_highlight: "responsible intelligence",
-  hero_title_b: "with wisdom, purpose and",
-  hero_title_em: "human impact.",
+  hero_eyebrow: "Researcher · Educator · Editor",
+  hero_title_a: "Artificial",
+  hero_title_highlight: "Intelligence",
+  hero_title_b: "&",
+  hero_title_em: "Data Science",
   hero_intro:
-    "Dr. Neha Sharma is an AI and data-science professional, researcher, educator, editor and community builder whose work connects industry, higher education, sustainability and societally useful technology. She currently works as a Consultant at Tata Consultancy Services.",
+    "I study how AI can support higher education, research integrity and sustainability. My work connects academic research with industry practice through my role as a consultant at Tata Consultancy Services.",
   mantra_eyebrow: "A guiding thought",
   mantra_a:
     "Research becomes meaningful when it moves beyond publication and creates ",

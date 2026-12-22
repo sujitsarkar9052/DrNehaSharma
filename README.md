@@ -11,7 +11,7 @@ npm run dev
 ## Content management (no database needed)
 
 All site content lives in one human-readable file: `data/portfolio.yml`.
-The owner edits visually at `/edit` (password gate, no account system).
+The owner edits visually at `/edit2490` (password gate, no account system).
 
 ```bash
 cp .env.example .env.local   # set CMS_ADMIN_PASSWORD + CMS_SESSION_SECRET
@@ -20,7 +20,7 @@ npm test                      # seed + store + auth invariant tests
 ```
 
 - Public: `/` (and `/about`, `/research`, …)
-- Editor: `/edit` → sign in → click any record → SAVE updates that record
+- Editor: `/edit2490` → sign in → click any record → SAVE updates that record
   in place (same id, never duplicated). Uploaded images land in
   `public/uploads/`; replaced files are removed once unreferenced.
 - On hosting with an ephemeral filesystem, runtime edits don't persist —

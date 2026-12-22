@@ -16,7 +16,7 @@ import {
 } from "@/lib/portfolio/actions";
 import { RecordModal } from "./RecordModal";
 
-type Values = Record<string, string | boolean | string[]>;
+type Values = Record<string, string | number | boolean | string[]>;
 
 interface ItemControlsProps {
   portfolioId: string;

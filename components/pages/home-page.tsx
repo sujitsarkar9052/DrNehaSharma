@@ -1,7 +1,8 @@
-import Image from "next/image";
 import Link from "next/link";
 import { AboutReveal } from "@/components/about-reveal";
-import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { AddButton, CanvasImage, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { DEFAULT_PROFILE_IMAGE } from "@/lib/portfolio/edit-schema";
+import { safeHref } from "@/lib/portfolio/validation";
 import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
 
 export function HomePage({ data, editable, portfolioId }: { data: PortfolioData } & PageEditProps) {
@@ -26,38 +27,57 @@ export function HomePage({ data, editable, portfolioId }: { data: PortfolioData 
         <div className="hero-copy">
           <CanvasText editMode={editMode} as="p" className="eyebrow" value={texts.hero_eyebrow} label="hero eyebrow" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_eyebrow" }} />
           <h1 className="hero-title">
+            <CanvasText editMode={editMode} as="span" value={profile.fullName} label="full name" target={{ kind: "profile", portfolioId: portfolioId!, field: "fullName" }} />
+          </h1>
+          <p className="hero-role">
             <CanvasText editMode={editMode} as="span" value={texts.hero_title_a} label="hero title" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_a" }} />{" "}
             <CanvasText editMode={editMode} as="span" className="highlight" value={texts.hero_title_highlight} label="hero highlighted words" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_highlight" }} />{" "}
             <CanvasText editMode={editMode} as="span" value={texts.hero_title_b} label="hero title" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_b" }} />{" "}
             <CanvasText editMode={editMode} as="em" value={texts.hero_title_em} label="hero closing words" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_em" }} />
-          </h1>
+          </p>
           <CanvasText editMode={editMode} as="p" className="hero-intro" value={texts.hero_intro} multiline label="hero introduction" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_intro" }} />
           <div className="hero-actions">
-            <Link className="pill-outline" href="/leadership">Explore her work</Link>
-            <Link className="pill-outline" href="/speaking">Invite her to speak</Link>
+            <Link className="pill" href="/research">Explore research <span aria-hidden="true">→</span></Link>
+            <Link className="pill-outline" href="/about">About me</Link>
           </div>
         </div>
 
-        <div className="hero-bottom">
+        <figure className="hero-photo">
           <div className="portrait-frame">
-            <span className="portrait-tag">Portrait · Research leadership</span>
-            <Image
+            <CanvasImage
+              editMode={editMode}
               className="portrait-image"
-              src={profile.profileImageUrl || "/Images/Main.png"}
-              alt="Dr. Neha Sharma speaking at a conference"
+              src={profile.profileImageUrl || DEFAULT_PROFILE_IMAGE}
+              alt={`${profile.fullName} speaking at a conference`}
+              label="portrait photo"
+              buttonLabel="Change portrait"
               fill
-              priority
-              sizes="(max-width: 1000px) calc(100vw - 48px), 34vw"
+              preload
+              sizes="(max-width: 760px) 90vw, 460px"
+              target={{ kind: "profile", portfolioId: portfolioId!, defaultSrc: DEFAULT_PROFILE_IMAGE }}
             />
           </div>
-          <div className="feature-placeholder">
-            <div>
-              <p className="eyebrow">Professional vision</p>
-              <h2>Technology should not only be intelligent. It should be accessible, responsible and useful to society.</h2>
-            </div>
-          </div>
-        </div>
+          {profile.profileImageUrl === DEFAULT_PROFILE_IMAGE && (
+            <figcaption><span>BRAINCON 2026</span> Singapore, March 2026</figcaption>
+          )}
+        </figure>
       </section>
+
+      {data.featuredPublications.length > 0 && (
+        <section className="selected">
+          <header>
+            <h2>Selected publications</h2>
+            <Link href="/research">View all publications <span aria-hidden="true">→</span></Link>
+          </header>
+          {data.featuredPublications.slice(0, 3).map((pub) => (
+            <Link key={pub.id} className="paper-row" href={safeHref(pub.url, "/research")}>
+              <span className="paper-year">{pub.year}</span>
+              <span>{pub.citation}</span>
+              <span aria-hidden="true">{pub.url ? "↗" : "→"}</span>
+            </Link>
+          ))}
+        </section>
+      )}
 
       <AboutReveal
         eyebrow="About Dr. Neha Sharma"
@@ -71,7 +91,7 @@ export function HomePage({ data, editable, portfolioId }: { data: PortfolioData 
       />
 
       <section className="home-work">
-        <span className="section-label">Selected contributions</span>
+        <h2 className="section-label">Selected contributions</h2>
         <div className="work-grid">
           {contributions.map((b, index) => {
             const className = `work-card ${b.accent}${editMode && !b.isVisible ? " is-hidden-record" : ""}${editMode ? " has-controls" : ""}`;
@@ -105,7 +125,7 @@ export function HomePage({ data, editable, portfolioId }: { data: PortfolioData 
                 {content}
               </div>
             ) : (
-              <Link className={className} href={b.linkUrl || "/"} key={b.id}>
+              <Link className={className} href={safeHref(b.linkUrl, "/")} key={b.id}>
                 {content}
               </Link>
             );
@@ -120,7 +140,7 @@ export function HomePage({ data, editable, portfolioId }: { data: PortfolioData 
         <CanvasText editMode={editMode} as="p" className="eyebrow" value={texts.mantra_eyebrow} label="mantra eyebrow" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mantra_eyebrow" }} />
         <h2 className="quote-title">
           <CanvasText editMode={editMode} as="span" value={texts.mantra_a} multiline label="mantra text" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mantra_a" }} />
-          <CanvasText editMode={editMode} as="em" value={texts.mantra_em} label="mantra ending" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mantra_em" }} />
+          {" "}<CanvasText editMode={editMode} as="em" value={texts.mantra_em} label="mantra ending" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mantra_em" }} />
         </h2>
       </section>
     </>

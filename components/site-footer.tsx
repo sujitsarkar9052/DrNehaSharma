@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isSafeUrl, safeHref } from "@/lib/portfolio/validation";
 
 export function SiteFooter({
   statementLead,
@@ -21,8 +22,8 @@ export function SiteFooter({
           <Link className="footer-link" href="/research">Research</Link>
           <Link className="footer-link" href="/speaking">Speaking</Link>
           <Link className="footer-link" href="/contact">Contact</Link>
-          {linkedinUrl && (
-            <a className="footer-link" href={linkedinUrl} target="_blank" rel="noreferrer">
+          {linkedinUrl && isSafeUrl(linkedinUrl) && (
+            <a className="footer-link" href={safeHref(linkedinUrl)} target="_blank" rel="noopener noreferrer">
               LinkedIn
             </a>
           )}

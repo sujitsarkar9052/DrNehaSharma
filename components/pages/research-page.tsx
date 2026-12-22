@@ -1,15 +1,17 @@
-import Image from "next/image";
 import Link from "next/link";
 
 import { FeatureRow, PageHeading, StatementBand } from "@/components/portfolio-ui";
-import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { AddButton, CanvasImage, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { SITE_IMAGES } from "@/lib/portfolio/edit-schema";
 import { textToTags } from "@/lib/portfolio/repository";
+import { isSafeUrl, safeHref } from "@/lib/portfolio/validation";
 import type { PageEditProps, PortfolioData, Publication } from "@/lib/portfolio/types";
 
 function publicationValues(pub: Publication) {
   return {
     category: pub.category,
     citation: pub.citation,
+    year: pub.year ?? "",
     url: pub.url,
     isFeatured: pub.isFeatured,
     featureKicker: pub.featureKicker,
@@ -37,9 +39,9 @@ export function ResearchPage({ data, editable, portfolioId }: { data: PortfolioD
           <article className={`publication-card${index === 0 ? " featured" : ""}${editMode ? " has-controls" : ""}${editMode && !pub.isVisible ? " is-hidden-record" : ""}`} key={pub.id}>
             <CanvasText editMode={editMode} as="span" className="publication-type" value={pub.featureKicker} label="featured kicker" target={{ kind: "publication", id: pub.id, field: "featureKicker" }} />
             <h2>
-              {pub.url ? (
-                <Link href={pub.url} target="_blank" rel="noopener noreferrer" className="pub-title-link">
-                  <CanvasText editMode={editMode} as="span" value={pub.citation} multiline label="featured title" target={{ kind: "publication", id: pub.id, field: "citation" }} />
+              {!editMode && pub.url && isSafeUrl(pub.url) ? (
+                <Link href={safeHref(pub.url)} target="_blank" rel="noopener noreferrer" className="pub-title-link">
+                  {pub.citation}
                 </Link>
               ) : (
                 <CanvasText editMode={editMode} as="span" value={pub.citation} multiline label="featured title" target={{ kind: "publication", id: pub.id, field: "citation" }} />
@@ -77,12 +79,21 @@ export function ResearchPage({ data, editable, portfolioId }: { data: PortfolioD
         title="Technology questions are also human questions."
         media={
           <div className="portrait-frame research-feature-image">
-            <Image
+            <CanvasImage
+              editMode={editMode}
               className="portrait-image"
-              src="/Photos/4.JPG"
-              alt="Research manuscripts and editorial work"
+              src={texts.image_research_interests || SITE_IMAGES.image_research_interests.defaultSrc}
+              alt={SITE_IMAGES.image_research_interests.defaultAlt}
+              label={SITE_IMAGES.image_research_interests.label}
+              buttonLabel="Change photo"
               fill
               sizes="(max-width: 1000px) calc(100vw - 48px), 56vw"
+              target={{
+                kind: "site",
+                portfolioId: portfolioId!,
+                imageKey: "image_research_interests",
+                defaultSrc: SITE_IMAGES.image_research_interests.defaultSrc,
+              }}
             />
           </div>
         }
@@ -126,15 +137,17 @@ export function ResearchPage({ data, editable, portfolioId }: { data: PortfolioD
                       <CanvasText editMode={editMode} as="span" value={entry.citation} multiline label="citation" target={{ kind: "publication", id: entry.id, field: "citation" }} />
                       {editMode && !entry.isVisible && <span className="is-hidden-badge">Hidden</span>}
                     </p>
-                    <Link
-                      href={entry.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="bib-link"
-                      aria-label={`View publication: ${entry.citation.substring(0, 60)}`}
-                    >
-                      {entry.url.includes("scholar.google.com") ? "Search →" : "View →"}
-                    </Link>
+                    {entry.url && isSafeUrl(entry.url) && (
+                      <Link
+                        href={safeHref(entry.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bib-link"
+                        aria-label={`View publication: ${entry.citation.substring(0, 60)}`}
+                      >
+                        {entry.url.includes("scholar.google.com") ? "Search →" : "View →"}
+                      </Link>
+                    )}
                   </div>
                   {editMode && (
                     <ItemControls

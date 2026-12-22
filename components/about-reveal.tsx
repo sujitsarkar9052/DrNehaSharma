@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { AddButton, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { safeHref } from "@/lib/portfolio/validation";
 
 type RevealLink = { label: string; href: string };
 type RevealImage = { src: string; alt: string };
@@ -126,9 +127,15 @@ export function AboutReveal({
             <div className="reveal-links-row">
               {linkList.map((link, linkIndex) => (
                 <span className={editMode ? "has-controls" : undefined} key={link.id} style={editMode ? { position: "relative", display: "inline-flex" } : undefined}>
-                  <a className={`pill-outline${!link.isVisible ? " is-hidden-record" : ""}`} href={link.linkUrl} target="_blank" rel="noreferrer">
-                    <CanvasText editMode={editMode} as="span" value={link.title} label="link label" target={{ kind: "block", id: link.id, section: "verified_link", field: "title" }} />
-                  </a>
+                  {editMode ? (
+                    <span className={`pill-outline${!link.isVisible ? " is-hidden-record" : ""}`}>
+                      <CanvasText editMode as="span" value={link.title} label="link label" target={{ kind: "block", id: link.id, section: "verified_link", field: "title" }} />
+                    </span>
+                  ) : (
+                    <a className="pill-outline" href={safeHref(link.linkUrl)} target="_blank" rel="noopener noreferrer">
+                      {link.title}
+                    </a>
+                  )}
                   {editMode && portfolioId && (
                     <ItemControls
                       portfolioId={portfolioId}
