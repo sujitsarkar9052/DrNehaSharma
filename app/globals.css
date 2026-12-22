@@ -203,7 +203,7 @@ button { cursor: pointer; }
 }
 .portrait-frame { isolation: isolate; background: #e9e7e3; }
 .portrait-frame::after { position: absolute; z-index: 1; inset: 0; content: ""; pointer-events: none; background: linear-gradient(180deg, rgba(12, 16, 14, .38), transparent 38%); }
-.portrait-image { object-fit: cover; object-position: 44% 28%; filter: saturate(.86) contrast(1.05) brightness(.96) sepia(.06); }
+.portrait-image { object-fit: cover; object-position: 44% 28%; }
 .portrait-tag { position: absolute; z-index: 2; top: 20px; left: 20px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 11px; border: 1px solid rgba(255, 255, 255, .38); border-radius: 999px; color: #fff; background: rgba(17, 19, 18, .42); box-shadow: 0 4px 18px rgba(0, 0, 0, .12); backdrop-filter: blur(8px); font-family: var(--mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
 .portrait-tag::before { width: 6px; height: 6px; content: ""; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(242, 181, 12, .18); }
 .portrait-placeholder::before, .image-placeholder::before { position: absolute; inset: 12px; content: ""; border: 1px dashed rgba(17,19,18,.22); border-radius: 16px; }
