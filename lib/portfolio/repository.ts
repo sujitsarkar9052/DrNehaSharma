@@ -1,9 +1,8 @@
-// Centralized read layer: JSON file → PortfolioData → UI components.
-// Single code path for public pages AND the visual editor (no parallel
-// hardcoded/DB rendering). Reads never throw for visitors: a missing data
-// file falls back to the in-memory seed snapshot.
+// Centralized read layer: stored snapshot → PortfolioData → UI components.
+// Reads never throw for visitors: a missing data file falls back to the seed.
 import { cache } from "react";
-import { findPortfolio, loadDb } from "./db";
+import { connection } from "next/server";
+import { isBlobStorage, loadContentDb } from "./blob-db";
 import { buildSeedSnapshot } from "./seed";
 import { currentPortfolioSlug } from "./subdomain";
 import type {
@@ -82,9 +81,10 @@ export function seedPortfolioData(): PortfolioData {
  * Request-memoized. Never throws for visitors.
  */
 export const getPortfolioData = cache(async (): Promise<PortfolioData> => {
+  if (isBlobStorage()) await connection();
   const slug = await currentPortfolioSlug();
   try {
-    const { db, isSeed } = loadDb();
+    const { db, isSeed } = await loadContentDb();
     return (
       toPortfolioData(db, slug, { includeHidden: false, isSeed }) ?? seedPortfolioData()
     );
@@ -93,21 +93,6 @@ export const getPortfolioData = cache(async (): Promise<PortfolioData> => {
     return seedPortfolioData();
   }
 });
-
-/**
- * Owner-scoped fetch for /edit: includes hidden rows. MUST only be called
- * after verifying the session server-side (see app/edit/page.tsx).
- */
-export async function getOwnerPortfolioData(slug: string): Promise<PortfolioData | null> {
-  try {
-    const { db, isSeed } = loadDb();
-    if (!findPortfolio(db, slug)) return null;
-    return toPortfolioData(db, slug, { includeHidden: true, isSeed });
-  } catch (error) {
-    console.error("[portfolio] owner read failed:", error);
-    return null;
-  }
-}
 
 /** Split a newline-separated texts value into a tag list. */
 export function textToTags(value: string | undefined): string[] {

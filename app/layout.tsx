@@ -20,11 +20,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <div className="site-shell">
           <SiteHeader />
           <main>{children}</main>
-          <SiteFooter
-            statementLead={data.texts.footer_a}
-            statementEm={data.texts.footer_em}
-            linkedinUrl={data.profile.linkedinUrl}
-          />
+          <SiteFooter linkedinUrl={data.profile.linkedinUrl} />
         </div>
       </body>
     </html>

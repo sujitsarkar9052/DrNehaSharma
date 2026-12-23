@@ -1,14 +1,15 @@
 // Hardened media storage and image sanitization layer.
-// - Uploads are stored OUTSIDE public/ (co-located with CMS_DATA_FILE) so they
-//   work identically in dev and production and cannot be executed directly.
+// - Uploads are stored outside public/ locally and in private Blob on Vercel.
 // - Every upload is magic-byte verified, pixel-bounded, metadata-stripped, and
 //   re-encoded via sharp before being written with a random UUID filename.
 // - SVG/HTML/XML uploads are strictly rejected to prevent stored XSS.
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { del, get, put } from "@vercel/blob";
 import sharp from "sharp";
 import { dataFilePath } from "./db";
+import { isBlobStorage } from "./blob-db";
 import {
   ALLOWED_UPLOAD_COLLECTIONS,
   EXT_TO_MIME,
@@ -45,7 +46,7 @@ export interface SavedMedia {
 export async function sanitizeAndSaveImageBuffer(
   collection: string,
   rawBuffer: Buffer,
-  rootDir = uploadsRootDir()
+  rootDir?: string
 ): Promise<SavedMedia> {
   if (!ALLOWED_UPLOAD_COLLECTIONS.has(collection)) {
     throw new Error("Invalid upload destination.");
@@ -140,6 +141,17 @@ export async function sanitizeAndSaveImageBuffer(
   }
 
   const filename = `${randomUUID()}${ext}`;
+  if (!rootDir && isBlobStorage()) {
+    const pathname = `cms/uploads/${collection}/${filename}`;
+    try {
+      await put(pathname, output, { access: "private", contentType: EXT_TO_MIME[ext] });
+    } catch (error) {
+      console.error("[portfolio] Blob upload failed:", error);
+      throw new Error("Could not upload image. Check the Vercel Blob storage connection.");
+    }
+    return { url: `/api/media/${collection}/${filename}`, filePath: pathname, width, height, bytes: output.length };
+  }
+  rootDir ??= uploadsRootDir();
   const dir = join(rootDir, collection);
   mkdirSync(dir, { recursive: true });
   const filePath = resolveContainedPath(rootDir, collection, filename);
@@ -167,10 +179,19 @@ export async function processAndSaveUpload(collection: string, file: File): Prom
 }
 
 /** Safely remove an uploaded media file by its /api/media/ URL (never throws). */
-export function deleteMediaFile(url: string | null | undefined, rootDir = uploadsRootDir()): void {
+export async function deleteMediaFile(url: string | null | undefined, rootDir?: string): Promise<void> {
   if (!url) return;
   const parsed = parseMediaUrl(url);
   if (!parsed) return;
+  if (!rootDir && isBlobStorage()) {
+    try {
+      await del(`cms/uploads/${parsed.collection}/${parsed.filename}`);
+    } catch (error) {
+      console.error("[portfolio] Blob cleanup failed:", error);
+    }
+    return;
+  }
+  rootDir ??= uploadsRootDir();
   const filePath = resolveContainedPath(rootDir, parsed.collection, parsed.filename);
   if (!filePath) return;
   try {
@@ -184,11 +205,22 @@ export function deleteMediaFile(url: string | null | undefined, rootDir = upload
 }
 
 /** Safely read an uploaded media file for the /api/media route handler. */
-export function readMediaFile(
+export async function readMediaFile(
   collection: string,
   filename: string,
-  rootDir = uploadsRootDir()
-): { buffer: Buffer; contentType: string } | null {
+  rootDir?: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  rootDir ??= isBlobStorage() ? "" : uploadsRootDir();
+  if (!rootDir) {
+    // Validate the same collection and filename rules as the local backend.
+    if (!parseMediaUrl(`/api/media/${collection}/${filename}`)) return null;
+    const ext = filename.slice(filename.lastIndexOf("."));
+    const contentType = EXT_TO_MIME[ext];
+    if (!contentType) return null;
+    const result = await get(`cms/uploads/${collection}/${filename}`, { access: "private" });
+    if (!result || result.statusCode !== 200) return null;
+    return { buffer: Buffer.from(await new Response(result.stream).arrayBuffer()), contentType };
+  }
   const filePath = resolveContainedPath(rootDir, collection, filename);
   if (!filePath) return null;
   const dot = filename.lastIndexOf(".");

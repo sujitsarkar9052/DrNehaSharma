@@ -34,11 +34,8 @@ const commonHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  experimental: {
-    serverActions: {
-      // Allow up to 5 MB image uploads (plus multipart overhead).
-      bodySizeLimit: "6mb",
-    },
+  outputFileTracingIncludes: {
+    "/*": ["./data/portfolio.yml"],
   },
   images: {
     formats: ["image/avif", "image/webp"],
@@ -50,20 +47,6 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: commonHeaders,
-      },
-      {
-        source: "/edit2490",
-        headers: [
-          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
-          { key: "Cache-Control", value: "no-store, private" },
-        ],
-      },
-      {
-        source: "/audit-neha-2490(.*)",
-        headers: [
-          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
-          { key: "Cache-Control", value: "no-store, private" },
-        ],
       },
     ];
   },

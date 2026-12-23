@@ -43,7 +43,7 @@ function isValidDbShape(value: unknown): value is StoredDb {
   );
 }
 
-function parseDbFile(raw: string, file: string): StoredDb {
+export function parseDbFile(raw: string, file: string): StoredDb {
   try {
     const parsed: unknown = file.endsWith(".json")
       ? JSON.parse(raw)

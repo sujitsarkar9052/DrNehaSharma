@@ -36,13 +36,14 @@ function tscCompile(...files) {
   );
 }
 
-let seed, db, token, revocation, rateLimit, security, media, sharp;
+let seed, db, blobDb, token, revocation, rateLimit, security, media, sharp;
 
 before(() => {
   tscCompile(
     "lib/portfolio/seed.ts",
     "lib/portfolio/types.ts",
     "lib/portfolio/db.ts",
+    "lib/portfolio/blob-db.ts",
     "lib/portfolio/validation.ts",
     "lib/portfolio/security.ts",
     "lib/portfolio/media.ts",
@@ -53,6 +54,7 @@ before(() => {
   const require = createRequire(import.meta.url);
   seed = require(path.join(tmp, "portfolio", "seed.js"));
   db = require(path.join(tmp, "portfolio", "db.js"));
+  blobDb = require(path.join(tmp, "portfolio", "blob-db.js"));
   security = require(path.join(tmp, "portfolio", "security.js"));
   media = require(path.join(tmp, "portfolio", "media.js"));
   token = require(path.join(tmp, "auth", "token.js"));
@@ -63,6 +65,99 @@ before(() => {
 
 after(() => {
   rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("Durable content store", () => {
+  it("starts with existing content and reads saved changes from another instance", async () => {
+    let stored = null;
+    const transport = {
+      read: async () => stored,
+      write: async (data, etag) => {
+        assert.equal(etag, stored?.etag ?? null);
+        stored = { data, etag: String(Number(stored?.etag ?? 0) + 1) };
+      },
+    };
+    const initial = seed.buildSeedSnapshot();
+    initial.portfolios[0].texts.test = "existing";
+    const store = blobDb.createBlobDb(transport, () => initial);
+    await store.update((snapshot) => { snapshot.portfolios[0].texts.test = "saved"; });
+    const another = blobDb.createBlobDb(transport, () => seed.buildSeedSnapshot());
+    assert.equal((await another.load()).db.portfolios[0].texts.test, "saved");
+  });
+
+  it("rejects stale writes without overwriting another edit", async () => {
+    let stored = { data: JSON.stringify(seed.buildSeedSnapshot()), etag: "1" };
+    const transport = {
+      read: async () => ({ ...stored }),
+      write: async (data, etag) => {
+        if (etag !== stored.etag) throw new Error("conflict");
+        stored = { data, etag: "2" };
+      },
+    };
+    const store = blobDb.createBlobDb(transport, () => seed.buildSeedSnapshot());
+    await assert.rejects(() => store.update((snapshot) => {
+      stored = { data: stored.data, etag: "changed" };
+      snapshot.portfolios[0].texts.test = "stale";
+    }));
+    assert.notEqual(JSON.parse(stored.data).portfolios[0].texts.test, "stale");
+  });
+
+  it("never replaces content when the durable store cannot be read", async () => {
+    let wrote = false;
+    const store = blobDb.createBlobDb({
+      read: async () => { throw new Error("storage unavailable"); },
+      write: async () => { wrote = true; },
+    }, () => seed.buildSeedSnapshot());
+    await assert.rejects(() => store.update(() => {}), /storage unavailable/);
+    assert.equal(wrote, false);
+  });
+
+  it("routes Vercel content and sanitized images through private Blob storage", async () => {
+    const sdk = createRequire(import.meta.url)("@vercel/blob");
+    const original = { get: sdk.get, put: sdk.put, del: sdk.del, vercel: process.env.VERCEL };
+    const objects = new Map();
+    try {
+      process.env.VERCEL = "1";
+      sdk.get = async (name, options) => {
+        assert.equal(options.access, "private");
+        if (name === "cms/portfolio.json") assert.equal(options.useCache, false);
+        const item = objects.get(name);
+        if (!item) return null;
+        return {
+          statusCode: 200,
+          stream: new Response(item.data).body,
+          blob: { etag: item.etag },
+        };
+      };
+      sdk.put = async (name, data, options) => {
+        assert.equal(options.access, "private");
+        const previous = objects.get(name);
+        if (previous) assert.equal(options.ifMatch, previous.etag);
+        else assert.notEqual(options.allowOverwrite, true);
+        objects.set(name, { data, etag: String(objects.size + 1) });
+      };
+      sdk.del = async (name) => { objects.delete(name); };
+
+      await blobDb.updateContentDb((snapshot) => { snapshot.portfolios[0].texts.test = "blob saved"; });
+      assert.equal((await blobDb.loadContentDb()).db.portfolios[0].texts.test, "blob saved");
+      const png = await sharp({
+        create: { width: 5, height: 5, channels: 3, background: "red" },
+      }).png().toBuffer();
+      const saved = await media.sanitizeAndSaveImageBuffer("profile", png);
+      const parsed = security.parseMediaUrl(saved.url);
+      const loaded = await media.readMediaFile(parsed.collection, parsed.filename);
+      assert.equal(loaded.contentType, "image/png");
+      assert.ok(loaded.buffer.length > 0);
+      await media.deleteMediaFile(saved.url);
+      assert.equal(await media.readMediaFile(parsed.collection, parsed.filename), null);
+    } finally {
+      sdk.get = original.get;
+      sdk.put = original.put;
+      sdk.del = original.del;
+      if (original.vercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = original.vercel;
+    }
+  });
 });
 
 describe("Seed & YAML database", () => {
@@ -272,12 +367,12 @@ describe("Image sanitization & re-encoding pipeline", () => {
       assert.match(saved.url, /^\/api\/media\/affiliation\/[0-9a-f-]+\.png$/);
       assert.ok(existsSync(saved.filePath));
       const parsed = security.parseMediaUrl(saved.url);
-      const readBack = media.readMediaFile(parsed.collection, parsed.filename, dir);
+      const readBack = await media.readMediaFile(parsed.collection, parsed.filename, dir);
       assert.equal(readBack.contentType, "image/png");
       assert.ok(readBack.buffer.byteLength > 0);
       assert.ok(readFileSync(saved.filePath).subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])));
 
-      media.deleteMediaFile(saved.url, dir);
+      await media.deleteMediaFile(saved.url, dir);
       assert.equal(existsSync(saved.filePath), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });

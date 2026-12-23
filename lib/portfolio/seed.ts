@@ -63,7 +63,7 @@ export const seedTexts: Record<string, string> = {
   hero_title_b: "&",
   hero_title_em: "Data Science",
   hero_intro:
-    "I study how AI can support higher education, research integrity and sustainability. My work connects academic research with industry practice through my role as a consultant at Tata Consultancy Services.",
+    "I explore how artificial intelligence can advance higher education, strengthen research integrity, and promote sustainability. As a consultant at Tata Consultancy Services, I bridge academic research and industry practice.",
   mantra_eyebrow: "A guiding thought",
   mantra_a:
     "Research becomes meaningful when it moves beyond publication and creates ",
@@ -164,7 +164,7 @@ export const seedBlocks: SeedBlock[] = [
   },
   // ---- Home: verified profile links (ordered) ----
   { section: "verified_link", title: "BRAIN", linkUrl: "https://brainallianz.org/" },
-  { section: "verified_link", title: "ICDMAI", linkUrl: "https://www.icdmai.org" },
+  { section: "verified_link", title: "IEEE TEMS Pune", linkUrl: "https://ieeesystemscouncil.org/chapter/pune-section-joint-chapter" },
   {
     section: "verified_link",
     title: "LinkedIn",
@@ -172,10 +172,14 @@ export const seedBlocks: SeedBlock[] = [
   },
   {
     section: "verified_link",
-    title: "ACM Speaker Profile",
+    title: "ACM Speaker",
     linkUrl: "https://speakers.acm.org/speakers/sharma_13085",
   },
   { section: "verified_link", title: "ORCID", linkUrl: "https://orcid.org/0000-0002-1976-7602" },
+  { section: "verified_link", title: "TCS", linkUrl: "https://www.tcs.com/" },
+  { section: "verified_link", title: "DHBW Heidenheim", linkUrl: "https://www.heidenheim.dhbw.de/" },
+  { section: "verified_link", title: "CSI", linkUrl: "https://www.csi-india.org/" },
+  { section: "verified_link", title: "IWSA", linkUrl: "https://iwsa.net/" },
   // ---- Home: contribution cards (ordered) ----
   {
     section: "contribution",
@@ -265,13 +269,13 @@ export const seedBlocks: SeedBlock[] = [
   {
     section: "affiliation",
     title: "Bharat Research in AI and NextGen",
-    imageUrl: "/Logos/brain-logo.svg",
+    imageUrl: "/Logos/brain-official.png",
     accent: "#E8760A",
   },
   {
     section: "affiliation",
     title: "The Duale Hochschule Baden-Württemberg Heidenheim, Germany",
-    imageUrl: "/Logos/dhbw-heidenheim.svg",
+    imageUrl: "/Logos/dhbw-heidenheim-official.png",
     accent: "#E2001A",
   },
   {

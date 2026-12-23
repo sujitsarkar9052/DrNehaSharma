@@ -1,34 +1,19 @@
 import type { ReactNode } from "react";
-import { CanvasText, EditableTagList } from "@/components/edit/lazy";
 
 type PageHeadingProps = {
   eyebrow: string;
   title: ReactNode;
   summary: string;
-  summaryEdit?: { editMode?: boolean; portfolioId?: string; textKey: string; label?: string };
 };
 
-export function PageHeading({ eyebrow, title, summary, summaryEdit }: PageHeadingProps) {
+export function PageHeading({ eyebrow, title, summary }: PageHeadingProps) {
   return (
     <header className="page-heading">
       <div>
         <p className="eyebrow">{eyebrow}</p>
         <h1 className="display-title">{title}</h1>
       </div>
-      <p>
-        {summaryEdit ? (
-          <CanvasText
-            editMode={summaryEdit.editMode}
-            as="span"
-            value={summary}
-            multiline
-            label={summaryEdit.label ?? "page summary"}
-            target={{ kind: "text", portfolioId: summaryEdit.portfolioId!, textKey: summaryEdit.textKey }}
-          />
-        ) : (
-          summary
-        )}
-      </p>
+      <p><span>{summary}</span></p>
     </header>
   );
 }
@@ -58,12 +43,6 @@ type FeatureRowProps = {
   title: ReactNode;
   children?: ReactNode;
   tags?: readonly string[];
-  tagsEdit?: {
-    editMode?: boolean;
-    portfolioId?: string;
-    textKey: string;
-    addLabel?: string;
-  };
   placeholder?: string;
   media?: ReactNode;
   className?: string;
@@ -71,15 +50,7 @@ type FeatureRowProps = {
 };
 
 export function FeatureRow({
-  eyebrow,
-  title,
-  children,
-  tags,
-  tagsEdit,
-  placeholder,
-  media,
-  className,
-  reverse,
+  eyebrow, title, children, tags, placeholder, media, className, reverse,
 }: FeatureRowProps) {
   return (
     <section className={`feature-row${className ? ` ${className}` : ""}${reverse ? " reverse" : ""}`}>
@@ -87,17 +58,7 @@ export function FeatureRow({
         {typeof eyebrow === "string" ? <p className="eyebrow">{eyebrow}</p> : eyebrow}
         <h2 className="feature-title">{title}</h2>
         {children}
-        {tagsEdit && tagsEdit.editMode && tagsEdit.portfolioId ? (
-          <EditableTagList
-            tags={tags ?? []}
-            editMode={tagsEdit.editMode}
-            portfolioId={tagsEdit.portfolioId}
-            textKey={tagsEdit.textKey}
-            addLabel={tagsEdit.addLabel}
-          />
-        ) : (
-          tags && <TagList tags={tags} />
-        )}
+        {tags && <TagList tags={tags} />}
       </div>
       {media ?? (placeholder && <Placeholder label={placeholder} />)}
     </section>

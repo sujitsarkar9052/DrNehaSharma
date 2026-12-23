@@ -1,6 +1,6 @@
-"use server";
-
-// Centralized mutation layer for the YAML database. EVERY write goes through
+// Legacy, unreferenced CMS implementation retained with existing local changes.
+// It is not a server action module and has no route or UI entry point.
+// Centralized mutation layer for the CMS. EVERY write goes through
 // here so authentication, CSRF verification, runtime validation, image
 // sanitization/lifecycle, and revalidation behave identically.
 // All fields use canonical camelCase matching StoredBlock / StoredPublication /
@@ -23,7 +23,7 @@ import {
   recordMultiFailure,
   resetRateLimits,
 } from "@/lib/auth/rate-limit";
-import { loadDb, updateDb } from "./db";
+import { isBlobStorage, loadContentDb, updateContentDb } from "./blob-db";
 import type { StoredDb } from "./db";
 import {
   BLOCK_SCHEMAS,
@@ -131,7 +131,7 @@ async function withAuthorizedPortfolio<T>(
 ): Promise<T> {
   if (!isNonEmptyString(portfolioId, 120)) throw new Error("Invalid portfolio.");
   const slug = await currentPortfolioSlug();
-  return updateDb((db) => {
+  return updateContentDb((db) => {
     const portfolio = db.portfolios.find((p) => p.id === portfolioId && p.slug === slug) ?? null;
     if (!portfolio) throw new Error("Portfolio not found.");
     return work(portfolio, db);
@@ -154,7 +154,7 @@ function findPublication(p: StoredPortfolio, id: string): StoredPublication {
 async function findAuthorizedBlock(id: string): Promise<{ portfolioId: string; section: string }> {
   if (!isNonEmptyString(id, 120)) throw new Error("Record not found.");
   const slug = await currentPortfolioSlug();
-  const { db } = loadDb();
+  const { db } = await loadContentDb();
   const portfolio = db.portfolios.find((p) => p.slug === slug) ?? null;
   if (!portfolio) throw new Error("Portfolio not found.");
   const block = portfolio.blocks.find((b) => b.id === id) ?? null;
@@ -166,7 +166,7 @@ async function findAuthorizedBlock(id: string): Promise<{ portfolioId: string; s
 async function findAuthorizedPublication(id: string): Promise<{ portfolioId: string; category: string }> {
   if (!isNonEmptyString(id, 120)) throw new Error("Record not found.");
   const slug = await currentPortfolioSlug();
-  const { db } = loadDb();
+  const { db } = await loadContentDb();
   const portfolio = db.portfolios.find((p) => p.slug === slug) ?? null;
   if (!portfolio) throw new Error("Portfolio not found.");
   const pub = portfolio.publications.find((x) => x.id === id) ?? null;
@@ -186,13 +186,16 @@ function isUploadStillReferenced(db: StoredDb, url: string): boolean {
 }
 
 /** Delete an old upload strictly AFTER the atomic DB commit succeeds. */
-function retireOldUploadAfterCommit(oldUrl: string, newUrl: string): void {
+async function retireOldUploadAfterCommit(oldUrl: string, newUrl: string): Promise<void> {
   if (!oldUrl || oldUrl === newUrl) return;
   if (!oldUrl.startsWith("/api/media/")) return;
+  // A concurrent edit may still refer to this object. Keep old Blob uploads
+  // rather than risking a broken image from a cross-instance cleanup race.
+  if (isBlobStorage()) return;
   try {
-    const { db } = loadDb();
+    const { db } = await loadContentDb();
     if (!isUploadStillReferenced(db, oldUrl)) {
-      deleteMediaFile(oldUrl);
+      await deleteMediaFile(oldUrl);
     }
   } catch {
     // Non-fatal: keep file if DB state cannot be verified.
@@ -461,12 +464,12 @@ export async function saveProfileAction(input: {
         profileId = portfolio.profile.id;
       });
     } catch (error) {
-      deleteMediaFile(newProfileImageUrl);
+      await deleteMediaFile(newProfileImageUrl);
       throw error;
     }
 
     if (newProfileImageUrl) {
-      retireOldUploadAfterCommit(oldProfileImage, newProfileImageUrl);
+      await retireOldUploadAfterCommit(oldProfileImage, newProfileImageUrl);
     }
     revalidateSite();
     return { ok: true, id: profileId, url: newProfileImageUrl ?? undefined };
@@ -501,11 +504,11 @@ export async function saveProfileImageAction(input: {
         portfolio.profile.profileImageUrl = savedUrl;
       });
     } catch (error) {
-      deleteMediaFile(savedUrl);
+      await deleteMediaFile(savedUrl);
       throw error;
     }
 
-    retireOldUploadAfterCommit(oldUrl, savedUrl);
+    await retireOldUploadAfterCommit(oldUrl, savedUrl);
     revalidateSite();
     return { ok: true, url: savedUrl };
   } catch (error) {
@@ -523,7 +526,7 @@ export async function resetProfileImageAction(input: {
       oldUrl = portfolio.profile.profileImageUrl;
       portfolio.profile.profileImageUrl = DEFAULT_PROFILE_IMAGE;
     });
-    retireOldUploadAfterCommit(oldUrl, DEFAULT_PROFILE_IMAGE);
+    await retireOldUploadAfterCommit(oldUrl, DEFAULT_PROFILE_IMAGE);
     revalidateSite();
     return { ok: true, url: DEFAULT_PROFILE_IMAGE };
   } catch (error) {
@@ -564,11 +567,11 @@ export async function saveSiteImageAction(input: {
         portfolio.texts[input.imageKey] = savedUrl;
       });
     } catch (error) {
-      deleteMediaFile(savedUrl);
+      await deleteMediaFile(savedUrl);
       throw error;
     }
 
-    retireOldUploadAfterCommit(oldUrl, savedUrl);
+    await retireOldUploadAfterCommit(oldUrl, savedUrl);
     revalidateSite();
     return { ok: true, url: savedUrl };
   } catch (error) {
@@ -591,7 +594,7 @@ export async function resetSiteImageAction(input: {
       oldUrl = portfolio.texts[input.imageKey] ?? "";
       delete portfolio.texts[input.imageKey];
     });
-    retireOldUploadAfterCommit(oldUrl, defaultSrc);
+    await retireOldUploadAfterCommit(oldUrl, defaultSrc);
     revalidateSite();
     return { ok: true, url: defaultSrc };
   } catch (error) {
@@ -693,7 +696,7 @@ export async function saveBlockAction(input: {
           }
         });
         if (oldImage) {
-          retireOldUploadAfterCommit(oldImage, uploadedUrl ?? "");
+          await retireOldUploadAfterCommit(oldImage, uploadedUrl ?? "");
         }
         revalidateSite();
         return { ok: true, id: input.id, url: uploadedUrl ?? undefined };
@@ -727,7 +730,7 @@ export async function saveBlockAction(input: {
       revalidateSite();
       return { ok: true, id: createdId, url: uploadedUrl ?? undefined };
     } catch (error) {
-      deleteMediaFile(uploadedUrl);
+      await deleteMediaFile(uploadedUrl);
       throw error;
     }
   } catch (error) {
@@ -770,10 +773,10 @@ export async function saveBlockImageAction(input: {
         block.imageUrl = savedUrl;
       });
     } catch (error) {
-      deleteMediaFile(savedUrl);
+      await deleteMediaFile(savedUrl);
       throw error;
     }
-    retireOldUploadAfterCommit(oldImage, savedUrl);
+    await retireOldUploadAfterCommit(oldImage, savedUrl);
     revalidateSite();
     return { ok: true, id: input.id, url: savedUrl };
   } catch (error) {
@@ -792,7 +795,7 @@ export async function deleteBlockAction(id: string): Promise<ActionResult> {
       removedImage = portfolio.blocks[index].imageUrl;
       portfolio.blocks.splice(index, 1);
     });
-    if (removedImage) retireOldUploadAfterCommit(removedImage, "");
+    if (removedImage) await retireOldUploadAfterCommit(removedImage, "");
     revalidateSite();
     return { ok: true };
   } catch (error) {

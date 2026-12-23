@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { loadDb } from "./db";
+import { loadContentDb } from "./blob-db";
 
 export const DEFAULT_PORTFOLIO_SLUG = "drnehasharma";
 
@@ -27,7 +27,7 @@ export async function currentPortfolioSlug(): Promise<string> {
   // reading request headers. This allows Next.js to statically prerender
   // public routes (SSG/ISR) at build time, slashing TTFB to single-digit ms.
   try {
-    const { db } = loadDb();
+    const { db } = await loadContentDb();
     if (db.portfolios.length <= 1) {
       return db.portfolios[0]?.slug ?? DEFAULT_PORTFOLIO_SLUG;
     }

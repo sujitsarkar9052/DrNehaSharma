@@ -79,12 +79,6 @@ export interface PortfolioData {
   isPreviewSeed: boolean;
 }
 
-/** Props pages accept for visual-edit overlays (edit mode only). */
-export interface PageEditProps {
-  editable?: boolean;
-  portfolioId?: string;
-}
-
 /** Sections of content_blocks used by this portfolio template. */
 export const BLOCK_SECTIONS = [
   "home_about_para",

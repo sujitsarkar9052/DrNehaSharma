@@ -9,7 +9,7 @@ export async function GET(
   context: { params: Promise<{ collection: string; filename: string }> }
 ) {
   const { collection, filename } = await context.params;
-  const file = readMediaFile(collection, filename);
+  const file = await readMediaFile(collection, filename);
 
   if (!file) {
     return new NextResponse("Not found", {

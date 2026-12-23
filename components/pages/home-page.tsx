@@ -1,68 +1,44 @@
 import Link from "next/link";
 import { AboutReveal } from "@/components/about-reveal";
-import { AddButton, CanvasImage, CanvasText, ItemControls } from "@/components/edit/lazy";
+import { PortfolioImage } from "@/components/portfolio-image";
 import { DEFAULT_PROFILE_IMAGE } from "@/lib/portfolio/edit-schema";
 import { safeHref } from "@/lib/portfolio/validation";
-import type { PageEditProps, PortfolioData } from "@/lib/portfolio/types";
+import type { PortfolioData } from "@/lib/portfolio/types";
 
-export function HomePage({ data, editable, portfolioId }: { data: PortfolioData } & PageEditProps) {
+export function HomePage({ data }: { data: PortfolioData }) {
   const { profile, texts, blocks } = data;
-  const editMode = editable === true && Boolean(portfolioId);
-  const aboutItems = (blocks.home_about_para ?? []).map((b) => ({
-    id: b.id,
-    body: b.body,
-    isVisible: b.isVisible,
-  }));
-  const linkItems = (blocks.verified_link ?? []).map((b) => ({
-    id: b.id,
-    title: b.title,
-    linkUrl: b.linkUrl,
-    isVisible: b.isVisible,
-  }));
+  const aboutItems = blocks.home_about_para ?? [];
+  const linkItems = blocks.verified_link ?? [];
   const contributions = blocks.contribution ?? [];
 
   return (
     <>
       <section className="hero">
         <div className="hero-copy">
-          <CanvasText editMode={editMode} as="p" className="eyebrow" value={texts.hero_eyebrow} label="hero eyebrow" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_eyebrow" }} />
-          <h1 className="hero-title">
-            <CanvasText editMode={editMode} as="span" value={profile.fullName} label="full name" target={{ kind: "profile", portfolioId: portfolioId!, field: "fullName" }} />
-          </h1>
+          <p className="eyebrow">{texts.hero_eyebrow}</p>
+          <h1 className="hero-title"><span>{profile.fullName}</span></h1>
           <p className="hero-role">
-            <CanvasText editMode={editMode} as="span" value={texts.hero_title_a} label="hero title" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_a" }} />{" "}
-            <CanvasText editMode={editMode} as="span" className="highlight" value={texts.hero_title_highlight} label="hero highlighted words" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_highlight" }} />{" "}
-            <CanvasText editMode={editMode} as="span" value={texts.hero_title_b} label="hero title" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_b" }} />{" "}
-            <CanvasText editMode={editMode} as="em" value={texts.hero_title_em} label="hero closing words" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_title_em" }} />
+            <span>{texts.hero_title_a}</span>{" "}
+            <span className="highlight">{texts.hero_title_highlight}</span>{" "}
+            <span>{texts.hero_title_b}</span>{" "}
+            <em>{texts.hero_title_em}</em>
           </p>
-          <CanvasText editMode={editMode} as="p" className="hero-intro" value={texts.hero_intro} multiline label="hero introduction" target={{ kind: "text", portfolioId: portfolioId!, textKey: "hero_intro" }} />
+          <p className="hero-intro">{texts.hero_intro}</p>
           <div className="hero-actions">
-            <Link className="pill" href="/research">Explore research <span aria-hidden="true">→</span></Link>
+            <Link className="pill" href="/leadership">Explore leadership <span aria-hidden="true">→</span></Link>
             <Link className="pill-outline" href="/about">About me</Link>
           </div>
         </div>
-
         <figure className="hero-photo">
           <div className="portrait-frame">
-            <CanvasImage
-              editMode={editMode}
-              className="portrait-image"
-              src={profile.profileImageUrl || DEFAULT_PROFILE_IMAGE}
-              alt={`${profile.fullName} speaking at a conference`}
-              label="portrait photo"
-              buttonLabel="Change portrait"
-              fill
-              preload
-              sizes="(max-width: 760px) 90vw, 460px"
-              target={{ kind: "profile", portfolioId: portfolioId!, defaultSrc: DEFAULT_PROFILE_IMAGE }}
-            />
+            <PortfolioImage className="portrait-image" src={profile.profileImageUrl || DEFAULT_PROFILE_IMAGE}
+              alt={`${profile.fullName} speaking at a conference`} fill preload sizes="(max-width: 760px) 90vw, 460px" />
           </div>
           {profile.profileImageUrl === DEFAULT_PROFILE_IMAGE && (
             <figcaption><span>BRAINCON 2026</span> Singapore, March 2026</figcaption>
           )}
         </figure>
       </section>
-
       {data.featuredPublications.length > 0 && (
         <section className="selected">
           <header>
@@ -78,70 +54,24 @@ export function HomePage({ data, editable, portfolioId }: { data: PortfolioData 
           ))}
         </section>
       )}
-
-      <AboutReveal
-        eyebrow="About Dr. Neha Sharma"
-        paragraphs={aboutItems.map((i) => i.body)}
-        linksLabel="Verified profiles"
-        links={linkItems.map((l) => ({ label: l.title, href: l.linkUrl }))}
-        items={aboutItems}
-        linkItems={linkItems}
-        editable={editable}
-        portfolioId={portfolioId}
-      />
-
+      <AboutReveal eyebrow="About Dr. Neha Sharma" paragraphs={aboutItems.map((item) => item.body)}
+        linksLabel="Verified profiles" links={linkItems.map((item) => ({ label: item.title, href: item.linkUrl }))} />
       <section className="home-work">
         <h2 className="section-label">Selected contributions</h2>
         <div className="work-grid">
-          {contributions.map((b, index) => {
-            const className = `work-card ${b.accent}${editMode && !b.isVisible ? " is-hidden-record" : ""}${editMode ? " has-controls" : ""}`;
-            const content = (
-              <>
-                <span className="card-arrow" aria-hidden="true">↗</span>
-                <CanvasText editMode={editMode} as="span" className="card-kicker" value={b.kicker} label="card kicker" placeholder="Kicker" target={{ kind: "block", id: b.id, section: "contribution", field: "kicker" }} />
-                <h2>
-                  <CanvasText editMode={editMode} as="span" value={b.title} label="card title" target={{ kind: "block", id: b.id, section: "contribution", field: "title" }} />
-                  {editMode && !b.isVisible && <span className="is-hidden-badge">Hidden</span>}
-                </h2>
-                <CanvasText editMode={editMode} as="p" value={b.body} multiline label="card text" target={{ kind: "block", id: b.id, section: "contribution", field: "body" }} />
-                {editMode && (
-                  <ItemControls
-                    portfolioId={portfolioId!}
-                    kind="block"
-                    section="contribution"
-                    recordId={b.id}
-                    isVisible={b.isVisible}
-                    isFirst={index === 0}
-                    isLast={index === contributions.length - 1}
-                    initialValues={{ kicker: b.kicker, title: b.title, body: b.body, linkUrl: b.linkUrl, accent: b.accent }}
-                    modalTitle={`Contribution — ${b.title}`}
-                  />
-                )}
-              </>
-            );
-
-            return editMode ? (
-              <div className={className} key={b.id}>
-                {content}
-              </div>
-            ) : (
-              <Link className={className} href={safeHref(b.linkUrl, "/")} key={b.id}>
-                {content}
-              </Link>
-            );
-          })}
+          {contributions.map((b) => (
+            <Link className={`work-card ${b.accent}`} href={safeHref(b.linkUrl, "/")} key={b.id}>
+              <span className="card-arrow" aria-hidden="true">↗</span>
+              <span className="card-kicker">{b.kicker}</span>
+              <h2><span>{b.title}</span></h2>
+              <p>{b.body}</p>
+            </Link>
+          ))}
         </div>
-        {editMode && (
-          <AddButton portfolioId={portfolioId!} kind="block" section="contribution" label="Contribution card" />
-        )}
       </section>
-
       <section className="mantra">
-        <CanvasText editMode={editMode} as="p" className="eyebrow" value={texts.mantra_eyebrow} label="mantra eyebrow" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mantra_eyebrow" }} />
-        <h2 className="quote-title">
-          <CanvasText editMode={editMode} as="span" value={texts.mantra_a} multiline label="mantra text" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mantra_a" }} />
-          {" "}<CanvasText editMode={editMode} as="em" value={texts.mantra_em} label="mantra ending" target={{ kind: "text", portfolioId: portfolioId!, textKey: "mantra_em" }} />
-        </h2>
+        <p className="eyebrow">{texts.mantra_eyebrow}</p>
+        <h2 className="quote-title"><span>{texts.mantra_a}</span>{" "}<em>{texts.mantra_em}</em></h2>
       </section>
     </>
   );

@@ -27,7 +27,7 @@ portfolios:
       hero_title_highlight: Intelligence
       hero_title_b: "&"
       hero_title_em: Data Science
-      hero_intro: I study how AI can support higher education, research integrity and sustainability. My work connects academic research with industry practice through my role as a consultant at Tata Consultancy Services.
+      hero_intro: I explore how artificial intelligence can advance higher education, strengthen research integrity, and promote sustainability. As a consultant at Tata Consultancy Services, I bridge academic research and industry practice.
       mantra_eyebrow: A guiding thought
       mantra_a: Research becomes meaningful when it moves beyond publication and creates
       mantra_em: practical value.
@@ -160,10 +160,10 @@ portfolios:
       - id: seed-block-6
         section: verified_link
         kicker: ""
-        title: ICDMAI
+        title: IEEE TEMS Pune
         body: ""
         imageUrl: ""
-        linkUrl: https://www.icdmai.org
+        linkUrl: https://ieeesystemscouncil.org/chapter/pune-section-joint-chapter
         linkLabel: ""
         tags: []
         accent: ""
@@ -184,7 +184,7 @@ portfolios:
       - id: seed-block-8
         section: verified_link
         kicker: ""
-        title: ACM Speaker Profile
+        title: ACM Speaker
         body: ""
         imageUrl: ""
         linkUrl: https://speakers.acm.org/speakers/sharma_13085
@@ -204,6 +204,54 @@ portfolios:
         tags: []
         accent: ""
         sortOrder: 4
+        isVisible: true
+      - id: verified-link-tcs
+        section: verified_link
+        kicker: ""
+        title: TCS
+        body: ""
+        imageUrl: ""
+        linkUrl: https://www.tcs.com/
+        linkLabel: ""
+        tags: []
+        accent: ""
+        sortOrder: 5
+        isVisible: true
+      - id: verified-link-dhbw
+        section: verified_link
+        kicker: ""
+        title: DHBW Heidenheim
+        body: ""
+        imageUrl: ""
+        linkUrl: https://www.heidenheim.dhbw.de/
+        linkLabel: ""
+        tags: []
+        accent: ""
+        sortOrder: 6
+        isVisible: true
+      - id: verified-link-csi
+        section: verified_link
+        kicker: ""
+        title: CSI
+        body: ""
+        imageUrl: ""
+        linkUrl: https://www.csi-india.org/
+        linkLabel: ""
+        tags: []
+        accent: ""
+        sortOrder: 7
+        isVisible: true
+      - id: verified-link-iwsa
+        section: verified_link
+        kicker: ""
+        title: IWSA
+        body: ""
+        imageUrl: ""
+        linkUrl: https://iwsa.net/
+        linkLabel: ""
+        tags: []
+        accent: ""
+        sortOrder: 8
         isVisible: true
       - id: seed-block-10
         section: contribution
@@ -378,7 +426,7 @@ portfolios:
         kicker: ""
         title: Bharat Research in AI and NextGen
         body: ""
-        imageUrl: /Logos/brain-logo.svg
+        imageUrl: /Logos/brain-official.png
         linkUrl: ""
         linkLabel: ""
         tags: []
@@ -391,7 +439,7 @@ portfolios:
         kicker: ""
         title: The Duale Hochschule Baden-Württemberg Heidenheim, Germany
         body: ""
-        imageUrl: /Logos/dhbw-heidenheim.svg
+        imageUrl: /Logos/dhbw-heidenheim-official.png
         linkUrl: ""
         linkLabel: ""
         tags: []

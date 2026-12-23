@@ -1,23 +1,12 @@
 import Link from "next/link";
 import { isSafeUrl, safeHref } from "@/lib/portfolio/validation";
 
-export function SiteFooter({
-  statementLead,
-  statementEm,
-  linkedinUrl,
-}: {
-  statementLead?: string;
-  statementEm?: string;
-  linkedinUrl?: string;
-}) {
+export function SiteFooter({ linkedinUrl }: { linkedinUrl?: string }) {
   return (
     <footer className="site-footer">
-      <h2 className="footer-statement">
-        {statementLead ?? "The future of artificial intelligence must be intelligent, inclusive and "}{" "}
-        <em>{statementEm ?? "human-centred."}</em>
-      </h2>
-      <div className="footer-row">
-        <div className="footer-links">
+      <div className="footer-main">
+        <Link className="footer-brand" href="/">Dr. Neha <em>Sharma</em></Link>
+        <nav className="footer-links" aria-label="Footer navigation">
           <Link className="footer-link" href="/about">About</Link>
           <Link className="footer-link" href="/research">Research</Link>
           <Link className="footer-link" href="/speaking">Speaking</Link>
@@ -27,7 +16,9 @@ export function SiteFooter({
               LinkedIn
             </a>
           )}
-        </div>
+        </nav>
+      </div>
+      <div className="footer-row">
         <p className="copyright">© 2026 Dr. Neha Sharma</p>
       </div>
     </footer>
